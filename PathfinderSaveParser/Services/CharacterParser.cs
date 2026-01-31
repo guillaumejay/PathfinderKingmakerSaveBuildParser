@@ -429,6 +429,12 @@ public class EnhancedCharacterParser
             result = $"{result} {enchantmentText}";
         }
         
+        // Add description if available and option is enabled
+        if (_options.ShowItemDescriptions && !string.IsNullOrEmpty(slot.Description))
+        {
+            result = $"{result}\n    {slot.Description}";
+        }
+        
         return result;
     }
 

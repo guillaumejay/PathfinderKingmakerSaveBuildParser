@@ -182,14 +182,14 @@ public class EnhancedCharacterParser
         var equipmentParser = new EquipmentParser(_blueprintLookup, _resolver, _options);
         character.Equipment = equipmentParser.ParseData(descriptor);
 
-        // Get spellbooks
-        character.Spellbooks = ParseSpellbooksData(descriptor);
+        // Get spellbooks - delegate to SpellbookParser (single source of truth)
+        var spellbookParser = new SpellbookParser(_blueprintLookup, _resolver, _options);
+        character.Spellbooks = spellbookParser.ParseData(descriptor);
         
         // Get formatted spellcasting text from SpellbookParser for full detail
-        if (_options.IncludeSpellcasting)
+        if (_options.IncludeSpellcasting && character.Spellbooks != null)
         {
-            var spellbookParser = new SpellbookParser(_blueprintLookup, _resolver, _options);
-            character.FormattedSpellcasting = spellbookParser.ParseSpellbooks(descriptor);
+            character.FormattedSpellcasting = spellbookParser.FormatSpellbooks(character.Spellbooks);
         }
 
         // Get level progression
@@ -524,88 +524,8 @@ public class EnhancedCharacterParser
         return skills;
     }
 
-    private List<SpellbookJson>? ParseSpellbooksData(JToken? descriptor)
-    {
-        if (descriptor == null) return null;
-
-        var spellbookParser = new SpellbookParser(_blueprintLookup, _resolver, _options);
-        var spellbooksRef = descriptor["Spellbooks"];
-        if (spellbooksRef == null || !spellbooksRef.HasValues) return null;
-
-        var spellbooks = new List<SpellbookJson>();
-
-        foreach (var spellbookRef in spellbooksRef)
-        {
-            var spellbook = _resolver.Resolve(spellbookRef);
-            if (spellbook == null) continue;
-
-            var blueprintId = spellbook["Blueprint"]?.ToString();
-            if (string.IsNullOrEmpty(blueprintId)) continue;
-
-            var spellbookName = _blueprintLookup.GetName(blueprintId);
-            if (string.IsNullOrEmpty(spellbookName) || spellbookName.StartsWith("Blueprint_")) continue;
-
-            var spellbookJson = new SpellbookJson
-            {
-                ClassName = spellbookName,
-                CasterLevel = (int?)spellbook["CasterLevel"] ?? 0,
-                SpellSlotsPerDay = new Dictionary<int, int>(),
-                KnownSpells = new Dictionary<int, List<string>>()
-            };
-
-            // Parse spell slots
-            var spellSlots = spellbook["m_SpontaneousSlots"];
-            if (spellSlots != null && spellSlots.HasValues)
-            {
-                foreach (var slotEntry in spellSlots)
-                {
-                    int level = (int?)slotEntry["Key"] ?? -1;
-                    int count = (int?)slotEntry["Value"] ?? 0;
-                    if (level >= 0 && count > 0)
-                    {
-                        spellbookJson.SpellSlotsPerDay[level] = count;
-                    }
-                }
-            }
-
-            // Parse known spells
-            var knownSpells = spellbook["m_KnownSpells"];
-            if (knownSpells != null && knownSpells.HasValues)
-            {
-                foreach (var spellLevel in knownSpells)
-                {
-                    int level = (int?)spellLevel["Key"] ?? -1;
-                    if (level < 0) continue;
-
-                    var spellList = spellLevel["Value"];
-                    if (spellList == null || !spellList.HasValues) continue;
-
-                    var spellNames = new List<string>();
-                    foreach (var spell in spellList)
-                    {
-                        var spellBlueprintId = spell["Blueprint"]?.ToString();
-                        if (!string.IsNullOrEmpty(spellBlueprintId))
-                        {
-                            var spellName = _blueprintLookup.GetName(spellBlueprintId);
-                            if (!string.IsNullOrEmpty(spellName) && !spellName.StartsWith("Blueprint_"))
-                            {
-                                spellNames.Add(spellName);
-                            }
-                        }
-                    }
-
-                    if (spellNames.Any())
-                    {
-                        spellbookJson.KnownSpells[level] = spellNames;
-                    }
-                }
-            }
-
-            spellbooks.Add(spellbookJson);
-        }
-
-        return spellbooks.Any() ? spellbooks : null;
-    }
+    // SpellbookParser.ParseData() is now the single source of truth for spellbook parsing.
+    // The duplicated ParseSpellbooksData method has been removed.
 
     private List<LevelProgressionJson>? ParseLevelProgressionData(JToken? progression, JToken? descriptor)
     {

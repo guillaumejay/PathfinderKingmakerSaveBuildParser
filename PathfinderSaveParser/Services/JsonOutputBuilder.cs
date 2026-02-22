@@ -4,7 +4,8 @@ using Newtonsoft.Json.Linq;
 namespace PathfinderSaveParser.Services;
 
 /// <summary>
-/// Converts parsed data to JSON format for structured output
+/// Converts parsed data to JSON format for structured output.
+/// Delegates parsing to specialized services to avoid duplication.
 /// </summary>
 public class JsonOutputBuilder
 {
@@ -12,8 +13,8 @@ public class JsonOutputBuilder
     private readonly RefResolver? _resolver;
     private readonly ReportOptions _options;
     private readonly ItemCategorizationService _categorization;
-    private readonly EquipmentParser _equipmentParser;
     private readonly EnhancedCharacterParser _characterParser;
+    private readonly InventoryParser _inventoryParser;
     private readonly string? _mainCharacterUniqueId;
 
     public JsonOutputBuilder(BlueprintLookupService blueprintLookup, RefResolver? resolver = null, ReportOptions? options = null, string? mainCharacterUniqueId = null)
@@ -22,8 +23,8 @@ public class JsonOutputBuilder
         _resolver = resolver;
         _options = options ?? new ReportOptions();
         _categorization = new ItemCategorizationService();
-        _equipmentParser = new EquipmentParser(blueprintLookup, resolver ?? throw new ArgumentNullException(nameof(resolver)), _options);
         _characterParser = new EnhancedCharacterParser(blueprintLookup, resolver ?? throw new ArgumentNullException(nameof(resolver)), _options, mainCharacterUniqueId);
+        _inventoryParser = new InventoryParser(blueprintLookup, _categorization, _options);
         _mainCharacterUniqueId = mainCharacterUniqueId;
     }
 
@@ -84,236 +85,8 @@ public class JsonOutputBuilder
 
     public InventoryJson BuildInventoryJson(ItemCollection? personalChest, JToken? partyJson)
     {
-        var json = new InventoryJson
-        {
-            PersonalChest = BuildInventoryCollectionJson(ParseItemsFromCollectionWithEnchantments(personalChest)),
-            SharedInventory = BuildInventoryCollectionJson(ParseItemsFromPartyWithEnchantments(partyJson))
-        };
-
-        return json;
-    }
-
-    private List<(string blueprint, int count)> ParseItemsFromCollection(ItemCollection? collection)
-    {
-        var items = new List<(string blueprint, int count)>();
-        if (collection?.Items == null) return items;
-
-        foreach (var item in collection.Items)
-        {
-            if (item?.Blueprint != null)
-            {
-                items.Add((item.Blueprint, item.Count));
-            }
-        }
-
-        return items;
-    }
-
-    private List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> ParseItemsFromCollectionWithEnchantments(ItemCollection? collection)
-    {
-        var items = new List<(string blueprint, int count, List<string>? enchantments, string? jsonType)>();
-        if (collection?.Items == null) return items;
-
-        foreach (var item in collection.Items)
-        {
-            if (item?.Blueprint != null)
-            {
-                var enchantments = new List<string>();
-                if (item.Enchantments?.Facts != null)
-                {
-                    foreach (var enchant in item.Enchantments.Facts)
-                    {
-                        if (!string.IsNullOrEmpty(enchant?.Blueprint))
-                        {
-                            var enchantName = _blueprintLookup.GetName(enchant.Blueprint);
-                            if (enchantName != enchant.Blueprint)
-                            {
-                                enchantments.Add(enchantName);
-                            }
-                        }
-                    }
-                }
-                items.Add((item.Blueprint, item.Count, enchantments.Any() ? enchantments : null, null)); // null jsonType for personal chest items
-            }
-        }
-
-        return items;
-    }
-
-    private List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> ParseItemsFromPartyWithEnchantments(JToken? partyJson)
-    {
-        var items = new List<(string blueprint, int count, List<string>? enchantments, string? jsonType)>();
-        if (partyJson == null) return items;
-
-        int totalItems = 0;
-        int sharedItems = 0;
-        int failedItems = 0;
-        try
-        {
-            var entityData = partyJson["m_EntityData"];
-            if (entityData == null || !entityData.Any()) return items;
-
-            var firstEntity = entityData.First;
-            var descriptor = firstEntity?["Descriptor"];
-            var inventory = descriptor?["m_Inventory"];
-            var itemsArray = inventory?["m_Items"];
-
-            if (itemsArray == null || !itemsArray.Any()) return items;
-
-            totalItems = itemsArray.Count();
-            foreach (var item in itemsArray)
-            {
-                try
-                {
-                    if (item == null || item.Type == JTokenType.Null) continue;
-
-                    var slotIndex = item["m_InventorySlotIndex"]?.Value<int>();
-                    if (slotIndex == null || slotIndex < 0) continue;
-                    
-                    sharedItems++;
-
-                    var blueprint = item["m_Blueprint"]?.Value<string>();
-                    var count = item["m_Count"]?.Value<int>() ?? 1;
-                    var jsonType = item["$type"]?.Value<string>(); // Get item type from JSON
-
-                    if (!string.IsNullOrEmpty(blueprint))
-                    {
-                        // Parse enchantments from m_Enchantments.m_Facts[]
-                        var enchantments = new List<string>();
-                        try
-                        {
-                            var enchantsToken = item["m_Enchantments"];
-                            if (enchantsToken != null && enchantsToken.Type == JTokenType.Object)
-                            {
-                                var factsArray = enchantsToken["m_Facts"];
-                                
-                                if (factsArray != null && factsArray is JArray arr && arr.Any())
-                                {
-                                    foreach (var fact in arr)
-                                    {
-                                        var enchantBlueprint = fact?["Blueprint"]?.Value<string>();
-                                        if (!string.IsNullOrEmpty(enchantBlueprint))
-                                        {
-                                            var enchantName = _blueprintLookup.GetName(enchantBlueprint);
-                                            if (enchantName != enchantBlueprint)
-                                            {
-                                                enchantments.Add(enchantName);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        catch
-                        {
-                            // Ignore enchantment parsing errors
-                        }
-
-                        items.Add((blueprint, count, enchantments.Any() ? enchantments : null, jsonType));
-                    }
-                }
-                catch
-                {
-                    failedItems++;
-                    // Skip items that fail to parse
-                }
-            }
-            
-            if (failedItems > 0)
-            {
-                Console.WriteLine($"Warning: Failed to parse {failedItems} shared inventory items (out of {sharedItems} shared items from {totalItems} total)");
-            }
-        }
-        catch
-        {
-            // Return empty on error
-        }
-
-        return items;
-    }
-
-    private InventoryCollectionJson BuildInventoryCollectionJson(List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> items)
-    {
-        var collection = new InventoryCollectionJson
-        {
-            Weapons = new List<InventoryItemJson>(),
-            Armor = new List<InventoryItemJson>(),
-            Accessories = new List<InventoryItemJson>(),
-            Usables = new List<InventoryItemJson>(),
-            Other = new List<InventoryItemJson>()
-        };
-
-        int skippedCount = 0;
-        foreach (var (blueprint, count, enchantments, jsonType) in items)
-        {
-            var name = _blueprintLookup.GetName(blueprint);
-            if (name == blueprint)
-            {
-                skippedCount++;
-                continue; // Skip unknown items
-            }
-
-            var type = _blueprintLookup.GetEquipmentType(blueprint);
-            var blueprintType = _blueprintLookup.GetBlueprintType(blueprint);
-            
-            // Extract slot type from blueprint type for accessories and notes
-            var displayType = GetDisplayType(blueprintType, type);
-            
-            // Get description if ShowItemDescriptions is enabled
-            var description = _options.ShowItemDescriptions ? _blueprintLookup.GetDescription(blueprint) : null;
-            
-            var item = new InventoryItemJson
-            {
-                Name = name,
-                Type = displayType,
-                Count = count,
-                Enchantments = enchantments,
-                Description = description
-            };
-
-            // Categorize using priority: 1) Blueprint type (most reliable), 2) JSON $type, 3) equipment type, 4) name-based fallback
-            var categoryFromBlueprint = _categorization.GetCategoryFromBlueprintType(blueprintType);
-            var categoryFromJsonType = _categorization.GetCategoryFromJsonType(jsonType);
-            
-            if (categoryFromBlueprint == "Weapon")
-                collection.Weapons!.Add(item);
-            else if (categoryFromBlueprint == "Armor")
-                collection.Armor!.Add(item);
-            else if (categoryFromBlueprint == "Usable")
-                collection.Usables!.Add(item);
-            else if (categoryFromBlueprint == "Accessories")
-                collection.Accessories!.Add(item);
-            else if (categoryFromBlueprint == "Other")
-                collection.Other!.Add(item);
-            else if (categoryFromJsonType == "Weapon")
-                collection.Weapons!.Add(item);
-            else if (categoryFromJsonType == "Armor")
-                collection.Armor!.Add(item);
-            else if (categoryFromJsonType == "Usable")
-                collection.Usables!.Add(item);
-            else if (_categorization.IsWeapon(type))
-                collection.Weapons!.Add(item);
-            else if (_categorization.IsArmor(type))
-                collection.Armor!.Add(item);
-            else if (_categorization.IsUsable(name))
-                collection.Usables!.Add(item);
-            else if (_categorization.IsAccessory(name))
-                collection.Accessories!.Add(item);
-            else
-                collection.Other!.Add(item);
-        }
-
-        collection.TotalItems = items.Sum(i => i.count);
-        collection.UniqueItems = collection.Weapons!.Count + collection.Armor!.Count +
-                                collection.Accessories!.Count + collection.Usables!.Count +
-                                collection.Other!.Count;
-
-        if (skippedCount > 0)
-        {
-            Console.WriteLine($"Warning: Skipped {skippedCount} items with unknown blueprints (not in database)");
-        }
-
-        return collection;
+        // Delegate to InventoryParser (single source of truth for inventory parsing)
+        return _inventoryParser.ParseData(personalChest, partyJson);
     }
 
     private bool IsPositionAvailable(string? positionType, Kingdom kingdom)
@@ -457,12 +230,6 @@ public class JsonOutputBuilder
         return _characterParser.ParseData(rawUnit);
     }
 
-    private EquipmentJson? ParseEquipmentJson(JToken descriptor)
-    {
-        // Delegate to EquipmentParser which now has a ParseData method
-        return _equipmentParser.ParseData(descriptor);
-    }
-
     private List<ArtisanJson>? BuildArtisansJson(List<Artisan>? artisans)
     {
         if (artisans == null || artisans.Count == 0) return null;
@@ -525,56 +292,6 @@ public class JsonOutputBuilder
         return result.Count > 0 ? result : null;
     }
 
-    /// <summary>
-    /// Formats weapon category names with proper spacing (e.g., HeavyMace -> Heavy Mace)
-    /// </summary>
-    private string FormatWeaponCategory(string weaponCategory)
-    {
-        if (string.IsNullOrEmpty(weaponCategory)) return weaponCategory;
-        
-        // Insert space before uppercase letters (except first)
-        var result = System.Text.RegularExpressions.Regex.Replace(
-            weaponCategory, 
-            "([a-z])([A-Z])", 
-            "$1 $2"
-        );
-        
-        return result;
-    }
-
-    /// <summary>
-    /// Normalizes parameterized feat names to use parentheses format
-    /// (e.g., "Skill Focus Thievery" -> "Skill Focus (Thievery)")
-    /// </summary>
-    private string NormalizeParameterizedFeatName(string name)
-    {
-        if (string.IsNullOrEmpty(name)) return name;
-        
-        // List of feat prefixes that should use parentheses format
-        var featPrefixes = new[]
-        {
-            "Skill Focus ",
-            "Exotic Weapon Proficiency ",
-            "Martial Weapon Proficiency ",
-            "Simple Weapon Proficiency "
-        };
-        
-        foreach (var prefix in featPrefixes)
-        {
-            if (name.StartsWith(prefix))
-            {
-                var parameter = name.Substring(prefix.Length);
-                // Only format if there are no parentheses already
-                if (!parameter.Contains("(") && !parameter.Contains(")"))
-                {
-                    return prefix.TrimEnd() + " (" + parameter + ")";
-                }
-            }
-        }
-        
-        return name;
-    }
-
     private ArtisanItemJson? BuildArtisanItem(string itemBlueprint)
     {
         if (string.IsNullOrEmpty(itemBlueprint)) return null;
@@ -590,33 +307,5 @@ public class JsonOutputBuilder
             Type = itemType,
             Enchantments = null // Artisan items are blueprints, not instances, so no enchantment data
         };
-    }
-
-    /// <summary>
-    /// Extracts display type from blueprint type for accessories and notes
-    /// </summary>
-    private string GetDisplayType(string? blueprintType, string? equipmentType)
-    {
-        if (string.IsNullOrEmpty(blueprintType))
-            return equipmentType ?? "";
-
-        // For notes, show "Note"
-        if (blueprintType.Equals("BlueprintItemNote", StringComparison.OrdinalIgnoreCase))
-            return "Note";
-
-        // For equipment accessories, extract slot name
-        if (blueprintType.StartsWith("BlueprintItemEquipment", StringComparison.OrdinalIgnoreCase))
-        {
-            // BlueprintItemEquipmentRing -> Ring
-            // BlueprintItemEquipmentHead -> Head
-            // BlueprintItemEquipmentNeck -> Neck
-            // etc.
-            var slotName = blueprintType.Substring("BlueprintItemEquipment".Length);
-            if (!string.IsNullOrEmpty(slotName) && !slotName.Equals("Usable", StringComparison.OrdinalIgnoreCase))
-                return slotName;
-        }
-
-        // For weapons and armor, use equipment type (e.g., "Longsword", "Breastplate")
-        return equipmentType ?? "";
     }
 }

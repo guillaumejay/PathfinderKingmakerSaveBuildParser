@@ -5,7 +5,8 @@ using PathfinderSaveParser.Models;
 namespace PathfinderSaveParser.Services;
 
 /// <summary>
-/// Parses spellbook information from character data
+/// Parses spellbook information from character data.
+/// Provides both structured data (ParseData) and formatted text (ParseSpellbooks/FormatSpellbooks).
 /// </summary>
 public class SpellbookParser
 {
@@ -20,18 +21,20 @@ public class SpellbookParser
         _options = options;
     }
 
-    public string ParseSpellbooks(JToken? descriptor)
+    /// <summary>
+    /// Parses spellbooks from a character descriptor and returns structured data.
+    /// This is the single source of truth for spellbook parsing.
+    /// </summary>
+    public List<SpellbookJson>? ParseData(JToken? descriptor)
     {
-        if (descriptor == null) return "";
+        if (descriptor == null) return null;
 
-        var spellbooks = descriptor["m_Spellbooks"];
-        if (spellbooks == null || !spellbooks.HasValues) return "";
+        var spellbooksToken = descriptor["m_Spellbooks"];
+        if (spellbooksToken == null || !spellbooksToken.HasValues) return null;
 
-        var sb = new StringBuilder();
-        sb.AppendLine("SPELLCASTING");
-        sb.AppendLine(new string('=', 80));
+        var spellbooks = new List<SpellbookJson>();
 
-        foreach (var spellbookEntry in spellbooks)
+        foreach (var spellbookEntry in spellbooksToken)
         {
             var spellbookData = spellbookEntry["Value"];
             if (spellbookData == null) continue;
@@ -39,38 +42,88 @@ public class SpellbookParser
             var resolved = _resolver.Resolve(spellbookData);
             if (resolved == null) continue;
 
-            ParseSingleSpellbook(resolved, sb);
+            var parsed = ParseSingleSpellbookData(resolved);
+            if (parsed != null)
+            {
+                spellbooks.Add(parsed);
+            }
+        }
+
+        return spellbooks.Any() ? spellbooks : null;
+    }
+
+    /// <summary>
+    /// Parses spellbooks and returns formatted text report.
+    /// Uses ParseData() internally to avoid duplication.
+    /// </summary>
+    public string ParseSpellbooks(JToken? descriptor)
+    {
+        var data = ParseData(descriptor);
+        if (data == null || !data.Any()) return "";
+        return FormatSpellbooks(data);
+    }
+
+    /// <summary>
+    /// Formats a list of SpellbookJson objects as text report.
+    /// </summary>
+    public string FormatSpellbooks(List<SpellbookJson> spellbooks)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("SPELLCASTING");
+        sb.AppendLine(new string('=', 80));
+
+        foreach (var spellbook in spellbooks)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"{spellbook.ClassName} (Caster Level {spellbook.CasterLevel})");
+            sb.AppendLine(new string('-', 60));
+
+            // Spell slots
+            FormatSpellSlots(spellbook, sb);
+
+            // Known spells
+            FormatKnownSpells(spellbook, sb);
         }
 
         return sb.ToString();
     }
 
-    private void ParseSingleSpellbook(JToken spellbook, StringBuilder sb)
+    private SpellbookJson? ParseSingleSpellbookData(JToken spellbook)
     {
         var blueprintId = spellbook["Blueprint"]?.ToString();
-        if (string.IsNullOrEmpty(blueprintId)) return;
+        if (string.IsNullOrEmpty(blueprintId)) return null;
 
         var spellbookName = _blueprintLookup.GetName(blueprintId);
         var casterLevel = spellbook["m_CasterLevelInternal"]?.Value<int>() ?? 0;
 
-        sb.AppendLine();
-        sb.AppendLine($"{spellbookName} (Caster Level {casterLevel})");
-        sb.AppendLine(new string('-', 60));
+        var json = new SpellbookJson
+        {
+            ClassName = spellbookName,
+            CasterLevel = casterLevel,
+            SpellSlotsPerDay = new Dictionary<int, int>(),
+            KnownSpells = new Dictionary<int, List<string>>(),
+            DomainSlotLevels = new List<int>()
+        };
 
-        // Parse spell slots
+        // Determine domain spell levels
+        var domainLevels = GetDomainSpellLevels(spellbook);
+        json.DomainSlotLevels = domainLevels.OrderBy(l => l).ToList();
+
+        // Parse spell slots (spontaneous or prepared)
         var isSpontaneous = HasSpontaneousSlots(spellbook);
-        
         if (isSpontaneous)
         {
-            ParseSpontaneousSlots(spellbook, sb);
+            ParseSpontaneousSlotsData(spellbook, json);
         }
         else
         {
-            ParsePreparedSlots(spellbook, sb);
+            ParsePreparedSlotsData(spellbook, json);
         }
 
-        // Parse known spells
-        ParseKnownSpells(spellbook, sb);
+        // Parse known spells (including domain spells)
+        ParseKnownSpellsData(spellbook, json);
+
+        return json;
     }
 
     private bool HasSpontaneousSlots(JToken spellbook)
@@ -78,7 +131,6 @@ public class SpellbookParser
         var spontaneousSlots = spellbook["m_SpontaneousSlots"];
         if (spontaneousSlots == null || !spontaneousSlots.HasValues) return false;
 
-        // Check if any spontaneous slot count is > 0
         foreach (var slot in spontaneousSlots)
         {
             if (slot.Value<int>() > 0) return true;
@@ -87,7 +139,7 @@ public class SpellbookParser
         return false;
     }
 
-    private HashSet<int> HasDomainSpellsAtLevel(JToken spellbook)
+    private HashSet<int> GetDomainSpellLevels(JToken spellbook)
     {
         var result = new HashSet<int>();
         var specialSpells = spellbook["m_SpecialSpells"];
@@ -100,7 +152,6 @@ public class SpellbookParser
         {
             if (levelSpells != null && levelSpells.HasValues && levelSpells.Any())
             {
-                // This level has domain/special spells
                 result.Add(level);
             }
             level++;
@@ -109,50 +160,28 @@ public class SpellbookParser
         return result;
     }
 
-    private void ParseSpontaneousSlots(JToken spellbook, StringBuilder sb)
+    private void ParseSpontaneousSlotsData(JToken spellbook, SpellbookJson json)
     {
         var spontaneousSlots = spellbook["m_SpontaneousSlots"];
         if (spontaneousSlots == null) return;
 
-        sb.AppendLine("Spell Slots per Day:");
-        
-        var slots = spontaneousSlots.Select((s, i) => new { Level = i, Count = s.Value<int>() })
-                                    .Where(x => x.Count > 0)
-                                    .ToList();
-
-        if (slots.Any())
+        int level = 0;
+        foreach (var slot in spontaneousSlots)
         {
-            var hasDomainSpells = HasDomainSpellsAtLevel(spellbook);
-            
-            foreach (var slot in slots)
+            var count = slot.Value<int>();
+            if (count > 0)
             {
-                if (hasDomainSpells.Contains(slot.Level) && slot.Count > 1)
-                {
-                    // Show domain slot separately
-                    var baseSlots = slot.Count - 1;
-                    sb.AppendLine($"  Level {slot.Level}: {baseSlots} slot{(baseSlots != 1 ? "s" : "")} + 1 domain slot");
-                }
-                else
-                {
-                    sb.AppendLine($"  Level {slot.Level}: {slot.Count} slot{(slot.Count != 1 ? "s" : "")}");
-                }
+                json.SpellSlotsPerDay![level] = count;
             }
-        }
-        else
-        {
-            sb.AppendLine("  (No spell slots available)");
+            level++;
         }
     }
 
-    private void ParsePreparedSlots(JToken spellbook, StringBuilder sb)
+    private void ParsePreparedSlotsData(JToken spellbook, SpellbookJson json)
     {
         var memorizedSpells = spellbook["m_MemorizedSpells"];
         if (memorizedSpells == null) return;
 
-        sb.AppendLine("Spell Slots per Day:");
-
-        var slotCounts = new List<(int Level, int Count)>();
-        
         int level = 0;
         foreach (var levelSlots in memorizedSpells)
         {
@@ -161,54 +190,24 @@ public class SpellbookParser
                 int count = levelSlots.Count();
                 if (count > 0)
                 {
-                    slotCounts.Add((level, count));
+                    json.SpellSlotsPerDay![level] = count;
                 }
             }
             level++;
         }
-
-        if (slotCounts.Any())
-        {
-            var hasDomainSpells = HasDomainSpellsAtLevel(spellbook);
-            
-            foreach (var (slotLevel, count) in slotCounts)
-            {
-                if (hasDomainSpells.Contains(slotLevel) && count > 1)
-                {
-                    // Show domain slot separately
-                    var baseSlots = count - 1;
-                    sb.AppendLine($"  Level {slotLevel}: {baseSlots} slot{(baseSlots != 1 ? "s" : "")} + 1 domain slot");
-                }
-                else
-                {
-                    sb.AppendLine($"  Level {slotLevel}: {count} slot{(count != 1 ? "s" : "")}");
-                }
-            }
-        }
-        else
-        {
-            sb.AppendLine("  (No spell slots available)");
-        }
     }
 
-    private void ParseKnownSpells(JToken spellbook, StringBuilder sb)
+    private void ParseKnownSpellsData(JToken spellbook, SpellbookJson json)
     {
-        // Parse regular known spells
         var knownSpells = spellbook["m_KnownSpells"];
-        // Parse domain/special spells
         var specialSpells = spellbook["m_SpecialSpells"];
-        
-        // If neither exists, return early
+
         if ((knownSpells == null || !knownSpells.HasValues) && 
             (specialSpells == null || !specialSpells.HasValues))
         {
             return;
         }
 
-        sb.AppendLine();
-        sb.AppendLine("Known Spells:");
-
-        bool hasAnySpells = false;
         int maxLevel = Math.Max(
             knownSpells?.Count() ?? 0, 
             specialSpells?.Count() ?? 0
@@ -217,8 +216,8 @@ public class SpellbookParser
         for (int i = 0; i < maxLevel; i++)
         {
             var spells = new List<string>();
-            
-            // Collect domain/special spell names first so we can mark overlapping spells
+
+            // Collect domain/special spell names first
             var domainSpellNames = new HashSet<string>();
             if (specialSpells != null && i < specialSpells.Count())
             {
@@ -241,10 +240,10 @@ public class SpellbookParser
                     }
                 }
             }
-            
+
             // Track which domain spells also appear in regular list
             var matchedDomainSpells = new HashSet<string>();
-            
+
             // Add regular known spells
             if (knownSpells != null && i < knownSpells.Count())
             {
@@ -271,7 +270,7 @@ public class SpellbookParser
                     }
                 }
             }
-            
+
             // Add domain-only spells (those not already in the regular list)
             foreach (var domainSpell in domainSpellNames)
             {
@@ -292,8 +291,54 @@ public class SpellbookParser
 
             if (spells.Any())
             {
+                json.KnownSpells![i] = spells;
+            }
+        }
+    }
+
+    private void FormatSpellSlots(SpellbookJson spellbook, StringBuilder sb)
+    {
+        sb.AppendLine("Spell Slots per Day:");
+
+        if (spellbook.SpellSlotsPerDay?.Any() == true)
+        {
+            foreach (var kvp in spellbook.SpellSlotsPerDay.OrderBy(k => k.Key))
+            {
+                var hasDomain = spellbook.DomainSlotLevels?.Contains(kvp.Key) == true;
+                if (hasDomain && kvp.Value > 1)
+                {
+                    var baseSlots = kvp.Value - 1;
+                    sb.AppendLine($"  Level {kvp.Key}: {baseSlots} slot{(baseSlots != 1 ? "s" : "")} + 1 domain slot");
+                }
+                else
+                {
+                    sb.AppendLine($"  Level {kvp.Key}: {kvp.Value} slot{(kvp.Value != 1 ? "s" : "")}");
+                }
+            }
+        }
+        else
+        {
+            sb.AppendLine("  (No spell slots available)");
+        }
+    }
+
+    private void FormatKnownSpells(SpellbookJson spellbook, StringBuilder sb)
+    {
+        if (spellbook.KnownSpells == null || !spellbook.KnownSpells.Any())
+        {
+            return;
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("Known Spells:");
+
+        bool hasAnySpells = false;
+        foreach (var kvp in spellbook.KnownSpells.OrderBy(k => k.Key))
+        {
+            if (kvp.Value.Any())
+            {
                 hasAnySpells = true;
-                sb.AppendLine($"  Level {i}: {string.Join(", ", spells)}");
+                sb.AppendLine($"  Level {kvp.Key}: {string.Join(", ", kvp.Value)}");
             }
         }
 

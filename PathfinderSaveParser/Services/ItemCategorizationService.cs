@@ -142,4 +142,33 @@ public class ItemCategorizationService
 
         return usableKeywords.Any(keyword => name.Contains(keyword, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    /// Extracts display type from blueprint type for accessories and notes.
+    /// For weapons/armor, uses equipment type (e.g., "Longsword", "Breastplate").
+    /// For accessories, extracts slot name from blueprint type (e.g., "Ring", "Head").
+    /// </summary>
+    public string GetDisplayType(string? blueprintType, string? equipmentType)
+    {
+        if (string.IsNullOrEmpty(blueprintType))
+            return equipmentType ?? "";
+
+        // For notes, show "Note"
+        if (blueprintType.Equals("BlueprintItemNote", StringComparison.OrdinalIgnoreCase))
+            return "Note";
+
+        // For equipment accessories, extract slot name
+        if (blueprintType.StartsWith("BlueprintItemEquipment", StringComparison.OrdinalIgnoreCase))
+        {
+            // BlueprintItemEquipmentRing -> Ring
+            // BlueprintItemEquipmentHead -> Head
+            // BlueprintItemEquipmentNeck -> Neck
+            var slotName = blueprintType.Substring("BlueprintItemEquipment".Length);
+            if (!string.IsNullOrEmpty(slotName) && !slotName.Equals("Usable", StringComparison.OrdinalIgnoreCase))
+                return slotName;
+        }
+
+        // For weapons and armor, use equipment type (e.g., "Longsword", "Breastplate")
+        return equipmentType ?? "";
+    }
 }

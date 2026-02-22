@@ -534,8 +534,11 @@ public class EnhancedCharacterParser
         var selections = progression["m_Selections"];
         if (selections == null) return null;
 
-        // Build a map of blueprint GUID -> Param object from the Features collection
-        var featureParams = new Dictionary<string, JToken>();
+        // Build a map of blueprint GUID -> ordered list of Param objects from the Features collection.
+        // A character can take the same feat multiple times with different parameters (e.g., Spell Focus
+        // with Conjuration at level 3, then Necromancy at level 7). Using a Queue preserves the order
+        // so each selection gets its correct parameter instead of all sharing the last one.
+        var featureParams = new Dictionary<string, Queue<JToken>>();
         var features = progression["Features"]?["m_Facts"];
         if (features != null)
         {
@@ -548,7 +551,11 @@ public class EnhancedCharacterParser
                     var param = resolved["Param"];
                     if (!string.IsNullOrEmpty(blueprint) && param != null)
                     {
-                        featureParams[blueprint] = param;
+                        if (!featureParams.ContainsKey(blueprint))
+                        {
+                            featureParams[blueprint] = new Queue<JToken>();
+                        }
+                        featureParams[blueprint].Enqueue(param);
                     }
                 }
             }
@@ -585,8 +592,9 @@ public class EnhancedCharacterParser
                                 !name.StartsWith("Blueprint_"))
                             {
                                 string displayName = name;
-                                if (_options.ShowFeatParameters && featureParams.TryGetValue(guid, out var param))
+                                if (_options.ShowFeatParameters && featureParams.TryGetValue(guid, out var paramQueue) && paramQueue.Count > 0)
                                 {
+                                    var param = paramQueue.Dequeue();
                                     var weaponCategory = param["WeaponCategory"]?.ToString();
                                     var spellSchool = param["SpellSchool"]?.ToString();
                                     var statType = param["StatType"]?.ToString();
@@ -756,8 +764,11 @@ public class EnhancedCharacterParser
     {
         if (selections == null) return;
 
-        // Build a map of blueprint GUID -> Param object from the Features collection
-        var featureParams = new Dictionary<string, JToken>();
+        // Build a map of blueprint GUID -> ordered list of Param objects from the Features collection.
+        // A character can take the same feat multiple times with different parameters (e.g., Spell Focus
+        // with Conjuration at level 3, then Necromancy at level 7). Using a Queue preserves the order
+        // so each selection gets its correct parameter instead of all sharing the last one.
+        var featureParams = new Dictionary<string, Queue<JToken>>();
         var features = progression?["Features"]?["m_Facts"];
         if (features != null)
         {
@@ -770,7 +781,11 @@ public class EnhancedCharacterParser
                     var param = resolved["Param"];
                     if (!string.IsNullOrEmpty(blueprint) && param != null)
                     {
-                        featureParams[blueprint] = param;
+                        if (!featureParams.ContainsKey(blueprint))
+                        {
+                            featureParams[blueprint] = new Queue<JToken>();
+                        }
+                        featureParams[blueprint].Enqueue(param);
                     }
                 }
             }
@@ -809,8 +824,9 @@ public class EnhancedCharacterParser
                             {
                                 // Check if this feature has parameters
                                 string displayName = name;
-                                if (_options.ShowFeatParameters && featureParams.TryGetValue(guid, out var param))
+                                if (_options.ShowFeatParameters && featureParams.TryGetValue(guid, out var paramQueue) && paramQueue.Count > 0)
                                 {
+                                    var param = paramQueue.Dequeue();
                                     var weaponCategory = param["WeaponCategory"]?.ToString();
                                     var spellSchool = param["SpellSchool"]?.ToString();
                                     var statType = param["StatType"]?.ToString();

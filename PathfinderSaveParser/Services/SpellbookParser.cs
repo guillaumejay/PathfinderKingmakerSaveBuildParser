@@ -218,6 +218,33 @@ public class SpellbookParser
         {
             var spells = new List<string>();
             
+            // Collect domain/special spell names first so we can mark overlapping spells
+            var domainSpellNames = new HashSet<string>();
+            if (specialSpells != null && i < specialSpells.Count())
+            {
+                var levelSpecialSpells = specialSpells.ElementAtOrDefault(i);
+                if (levelSpecialSpells != null && levelSpecialSpells.HasValues)
+                {
+                    foreach (var spell in levelSpecialSpells)
+                    {
+                        var spellBlueprint = spell["Blueprint"]?.ToString();
+                        if (!string.IsNullOrEmpty(spellBlueprint))
+                        {
+                            var spellName = _blueprintLookup.GetName(spellBlueprint);
+                            if (!string.IsNullOrEmpty(spellName) && 
+                                !spellName.StartsWith("Blueprint_") && 
+                                spellName != "None")
+                            {
+                                domainSpellNames.Add(spellName);
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // Track which domain spells also appear in regular list
+            var matchedDomainSpells = new HashSet<string>();
+            
             // Add regular known spells
             if (knownSpells != null && i < knownSpells.Count())
             {
@@ -235,32 +262,30 @@ public class SpellbookParser
                                 spellName != "None")
                             {
                                 spells.Add(spellName);
+                                if (domainSpellNames.Contains(spellName))
+                                {
+                                    matchedDomainSpells.Add(spellName);
+                                }
                             }
                         }
                     }
                 }
             }
             
-            // Add domain/special spells
-            if (specialSpells != null && i < specialSpells.Count())
+            // Add domain-only spells (those not already in the regular list)
+            foreach (var domainSpell in domainSpellNames)
             {
-                var levelSpecialSpells = specialSpells.ElementAtOrDefault(i);
-                if (levelSpecialSpells != null && levelSpecialSpells.HasValues)
+                if (!matchedDomainSpells.Contains(domainSpell))
                 {
-                    foreach (var spell in levelSpecialSpells)
+                    spells.Add(domainSpell + " (Domain)");
+                }
+                else
+                {
+                    // Spell exists in both regular and domain lists — mark it as domain
+                    int idx = spells.IndexOf(domainSpell);
+                    if (idx >= 0)
                     {
-                        var spellBlueprint = spell["Blueprint"]?.ToString();
-                        if (!string.IsNullOrEmpty(spellBlueprint))
-                        {
-                            var spellName = _blueprintLookup.GetName(spellBlueprint);
-                            if (!string.IsNullOrEmpty(spellName) && 
-                                !spellName.StartsWith("Blueprint_") && 
-                                spellName != "None" &&
-                                !spells.Contains(spellName)) // Avoid duplicates
-                            {
-                                spells.Add(spellName + " (Domain)");
-                            }
-                        }
+                        spells[idx] = domainSpell + " (Domain)";
                     }
                 }
             }

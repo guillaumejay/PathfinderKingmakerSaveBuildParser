@@ -404,7 +404,7 @@ public class EnhancedCharacterParser
 
         return new CharacterReport
         {
-            CharacterName = character.Name,
+            CharacterName = character.Name ?? string.Empty,
             Report = FormatCharacter(character)
         };
     }

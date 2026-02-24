@@ -53,3 +53,9 @@ artifacts/
 /Blueprints*
 /PrototypeSaveParser
 */SavedGame/*
+
+# Claude Code
+.claude/
+
+# GitHub Copilot
+.github/copilot-instructions.md

@@ -30,6 +30,9 @@ class Program
             // Load BPPerTurn override from config (nullable)
             int? bpPerTurnOverride = config.GetValue<int?>("BPPerTurn");
             
+            // Load clean folder option from config
+            var cleanSavedGameFolder = config.GetValue<bool?>("CleanSavedGameFolder") ?? false;
+
             // Load character display order from config
             var characterDisplayOrder = config.GetSection("CharacterDisplayOrder").Get<List<string>>() ?? new List<string>();
             var excludeCharacters = config.GetSection("ExcludeCharacters").Get<List<string>>() ?? new List<string>();
@@ -56,6 +59,17 @@ class Program
             {
                 Directory.CreateDirectory(saveGameDir);
                 Console.WriteLine($"Created directory: {saveGameDir}");
+            }
+            else if (cleanSavedGameFolder)
+            {
+                // Clean existing files from SavedGame folder before extraction
+                Console.WriteLine($"Cleaning SavedGame folder: {saveGameDir}");
+                foreach (var file in Directory.GetFiles(saveGameDir))
+                {
+                    File.Delete(file);
+                }
+                Console.WriteLine("SavedGame folder cleaned.");
+                Console.WriteLine();
             }
 
             var playerJsonPath = Path.Combine(saveGameDir, "player.json");
@@ -409,8 +423,5 @@ class Program
             Console.WriteLine(ex.StackTrace);
         }
 
-        Console.WriteLine();
-        Console.WriteLine("Press any key to exit...");
-        Console.ReadKey();
     }
 }

@@ -101,13 +101,21 @@ public class SpellbookParser
             ClassName = spellbookName,
             CasterLevel = casterLevel,
             SpellSlotsPerDay = new Dictionary<int, int>(),
+            DomainSlotsPerDay = new Dictionary<int, int>(),
             KnownSpells = new Dictionary<int, List<string>>(),
+            DomainSpells = new Dictionary<int, List<string>>(),
             DomainSlotLevels = new List<int>()
         };
 
         // Determine domain spell levels
         var domainLevels = GetDomainSpellLevels(spellbook);
         json.DomainSlotLevels = domainLevels.OrderBy(l => l).ToList();
+
+        // Domain slots: 1 per level that has domain spells
+        foreach (var level in domainLevels)
+        {
+            json.DomainSlotsPerDay[level] = 1;
+        }
 
         // Parse spell slots (spontaneous or prepared)
         var isSpontaneous = HasSpontaneousSlots(spellbook);
@@ -182,12 +190,25 @@ public class SpellbookParser
         var memorizedSpells = spellbook["m_MemorizedSpells"];
         if (memorizedSpells == null) return;
 
+        var isSpecialist = IsSpecialistWizard(spellbook);
+        var specialSpells = spellbook["m_SpecialSpells"];
+
         int level = 0;
         foreach (var levelSlots in memorizedSpells)
         {
             if (levelSlots.HasValues)
             {
                 int count = levelSlots.Count();
+
+                if (count > 0 && isSpecialist)
+                {
+                    count -= 1;
+                }
+                else if (count > 0 && !isSpecialist)
+                {
+                    count -= CountDomainSlotsInMemorized(levelSlots, specialSpells, level);
+                }
+
                 if (count > 0)
                 {
                     json.SpellSlotsPerDay![level] = count;
@@ -195,6 +216,48 @@ public class SpellbookParser
             }
             level++;
         }
+    }
+
+    private bool IsSpecialistWizard(JToken spellbook)
+    {
+        var oppositionSchools = spellbook["OppositionSchools"];
+        return oppositionSchools != null && oppositionSchools.HasValues && oppositionSchools.Any();
+    }
+
+    private int CountDomainSlotsInMemorized(JToken levelSlots, JToken? specialSpells, int level)
+    {
+        if (specialSpells == null || level >= specialSpells.Count()) return 0;
+
+        var levelSpecialSpells = specialSpells.ElementAtOrDefault(level);
+        if (levelSpecialSpells == null || !levelSpecialSpells.HasValues) return 0;
+
+        // Collect $id values of domain spell entries at this level
+        var domainSpellIds = new HashSet<string>();
+        foreach (var spell in levelSpecialSpells)
+        {
+            var id = spell["$id"]?.ToString();
+            if (!string.IsNullOrEmpty(id))
+            {
+                domainSpellIds.Add(id);
+            }
+        }
+
+        if (!domainSpellIds.Any()) return 0;
+
+        // Check if any memorized slot's Spell $ref points to a domain spell entry
+        foreach (var slot in levelSlots)
+        {
+            var spellRef = slot["Spell"];
+            if (spellRef is not JObject spellObj) continue;
+
+            var refId = spellObj["$ref"]?.ToString();
+            if (!string.IsNullOrEmpty(refId) && domainSpellIds.Contains(refId))
+            {
+                return 1;
+            }
+        }
+
+        return 0;
     }
 
     private void ParseKnownSpellsData(JToken spellbook, SpellbookJson json)
@@ -241,10 +304,7 @@ public class SpellbookParser
                 }
             }
 
-            // Track which domain spells also appear in regular list
-            var matchedDomainSpells = new HashSet<string>();
-
-            // Add regular known spells
+            // Add regular known spells (no domain markers)
             if (knownSpells != null && i < knownSpells.Count())
             {
                 var levelSpells = knownSpells.ElementAtOrDefault(i);
@@ -256,42 +316,32 @@ public class SpellbookParser
                         if (!string.IsNullOrEmpty(spellBlueprint))
                         {
                             var spellName = _blueprintLookup.GetName(spellBlueprint);
-                            if (!string.IsNullOrEmpty(spellName) && 
-                                !spellName.StartsWith("Blueprint_") && 
+                            if (!string.IsNullOrEmpty(spellName) &&
+                                !spellName.StartsWith("Blueprint_") &&
                                 spellName != "None")
                             {
                                 spells.Add(spellName);
-                                if (domainSpellNames.Contains(spellName))
-                                {
-                                    matchedDomainSpells.Add(spellName);
-                                }
                             }
                         }
                     }
                 }
             }
 
-            // Add domain-only spells (those not already in the regular list)
+            // Add domain spells to separate list
+            var domainSpellsList = new List<string>();
             foreach (var domainSpell in domainSpellNames)
             {
-                if (!matchedDomainSpells.Contains(domainSpell))
-                {
-                    spells.Add(domainSpell + " (Domain)");
-                }
-                else
-                {
-                    // Spell exists in both regular and domain lists — mark it as domain
-                    int idx = spells.IndexOf(domainSpell);
-                    if (idx >= 0)
-                    {
-                        spells[idx] = domainSpell + " (Domain)";
-                    }
-                }
+                domainSpellsList.Add(domainSpell);
             }
 
             if (spells.Any())
             {
                 json.KnownSpells![i] = spells;
+            }
+
+            if (domainSpellsList.Any())
+            {
+                json.DomainSpells![i] = domainSpellsList;
             }
         }
     }
@@ -305,10 +355,9 @@ public class SpellbookParser
             foreach (var kvp in spellbook.SpellSlotsPerDay.OrderBy(k => k.Key))
             {
                 var hasDomain = spellbook.DomainSlotLevels?.Contains(kvp.Key) == true;
-                if (hasDomain && kvp.Value > 1)
+                if (hasDomain)
                 {
-                    var baseSlots = kvp.Value - 1;
-                    sb.AppendLine($"  Level {kvp.Key}: {baseSlots} slot{(baseSlots != 1 ? "s" : "")} + 1 domain slot");
+                    sb.AppendLine($"  Level {kvp.Key}: {kvp.Value} slot{(kvp.Value != 1 ? "s" : "")} + 1 domain slot");
                 }
                 else
                 {
@@ -324,27 +373,37 @@ public class SpellbookParser
 
     private void FormatKnownSpells(SpellbookJson spellbook, StringBuilder sb)
     {
-        if (spellbook.KnownSpells == null || !spellbook.KnownSpells.Any())
-        {
-            return;
-        }
+        var hasKnown = spellbook.KnownSpells?.Any() == true;
+        var hasDomain = spellbook.DomainSpells?.Any() == true;
 
-        sb.AppendLine();
-        sb.AppendLine("Known Spells:");
+        if (!hasKnown && !hasDomain) return;
 
-        bool hasAnySpells = false;
-        foreach (var kvp in spellbook.KnownSpells.OrderBy(k => k.Key))
+        if (hasKnown)
         {
-            if (kvp.Value.Any())
+            sb.AppendLine();
+            sb.AppendLine("Known Spells:");
+
+            foreach (var kvp in spellbook.KnownSpells!.OrderBy(k => k.Key))
             {
-                hasAnySpells = true;
-                sb.AppendLine($"  Level {kvp.Key}: {string.Join(", ", kvp.Value)}");
+                if (kvp.Value.Any())
+                {
+                    sb.AppendLine($"  Level {kvp.Key}: {string.Join(", ", kvp.Value)}");
+                }
             }
         }
 
-        if (!hasAnySpells)
+        if (hasDomain)
         {
-            sb.AppendLine("  (No spells known)");
+            sb.AppendLine();
+            sb.AppendLine("Domain Spells:");
+
+            foreach (var kvp in spellbook.DomainSpells!.OrderBy(k => k.Key))
+            {
+                if (kvp.Value.Any())
+                {
+                    sb.AppendLine($"  Level {kvp.Key}: {string.Join(", ", kvp.Value)}");
+                }
+            }
         }
     }
 }

@@ -195,7 +195,9 @@ public class SpellbookJson
     public string? ClassName { get; set; }
     public int CasterLevel { get; set; }
     public Dictionary<int, int>? SpellSlotsPerDay { get; set; }
+    public Dictionary<int, int>? DomainSlotsPerDay { get; set; }
     public Dictionary<int, List<string>>? KnownSpells { get; set; }
+    public Dictionary<int, List<string>>? DomainSpells { get; set; }
     public List<int>? DomainSlotLevels { get; set; } // Spell levels that have domain/special slots
 }
 

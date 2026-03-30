@@ -190,25 +190,12 @@ public class SpellbookParser
         var memorizedSpells = spellbook["m_MemorizedSpells"];
         if (memorizedSpells == null) return;
 
-        var isSpecialist = IsSpecialistWizard(spellbook);
-        var specialSpells = spellbook["m_SpecialSpells"];
-
         int level = 0;
         foreach (var levelSlots in memorizedSpells)
         {
             if (levelSlots.HasValues)
             {
-                int count = levelSlots.Count();
-
-                if (count > 0 && isSpecialist)
-                {
-                    count -= 1;
-                }
-                else if (count > 0 && !isSpecialist)
-                {
-                    count -= CountDomainSlotsInMemorized(levelSlots, specialSpells, level);
-                }
-
+                int count = GetRegularSlotCount(levelSlots);
                 if (count > 0)
                 {
                     json.SpellSlotsPerDay![level] = count;
@@ -218,46 +205,23 @@ public class SpellbookParser
         }
     }
 
-    private bool IsSpecialistWizard(JToken spellbook)
+    private int GetRegularSlotCount(JToken levelSlots)
     {
-        var oppositionSchools = spellbook["OppositionSchools"];
-        return oppositionSchools != null && oppositionSchools.HasValues && oppositionSchools.Any();
-    }
-
-    private int CountDomainSlotsInMemorized(JToken levelSlots, JToken? specialSpells, int level)
-    {
-        if (specialSpells == null || level >= specialSpells.Count()) return 0;
-
-        var levelSpecialSpells = specialSpells.ElementAtOrDefault(level);
-        if (levelSpecialSpells == null || !levelSpecialSpells.HasValues) return 0;
-
-        // Collect $id values of domain spell entries at this level
-        var domainSpellIds = new HashSet<string>();
-        foreach (var spell in levelSpecialSpells)
-        {
-            var id = spell["$id"]?.ToString();
-            if (!string.IsNullOrEmpty(id))
-            {
-                domainSpellIds.Add(id);
-            }
-        }
-
-        if (!domainSpellIds.Any()) return 0;
-
-        // Check if any memorized slot's Spell $ref points to a domain spell entry
+        // Regular slots have sequential Index values (0, 1, 2, ..., N-1).
+        // Domain slots are appended after regular slots with their own Index
+        // numbering starting from 0 again.
+        // So the number of regular slots = max(Index) + 1.
+        int maxIndex = -1;
         foreach (var slot in levelSlots)
         {
-            var spellRef = slot["Spell"];
-            if (spellRef is not JObject spellObj) continue;
-
-            var refId = spellObj["$ref"]?.ToString();
-            if (!string.IsNullOrEmpty(refId) && domainSpellIds.Contains(refId))
+            var index = slot["Index"]?.Value<int>() ?? -1;
+            if (index > maxIndex)
             {
-                return 1;
+                maxIndex = index;
             }
         }
 
-        return 0;
+        return maxIndex + 1;
     }
 
     private void ParseKnownSpellsData(JToken spellbook, SpellbookJson json)

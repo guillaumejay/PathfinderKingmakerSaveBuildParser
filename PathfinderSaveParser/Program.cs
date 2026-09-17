@@ -62,10 +62,15 @@ class Program
             }
             else if (cleanSavedGameFolder)
             {
-                // Clean existing files from SavedGame folder before extraction
+                // Remove previously extracted files so the newest save is always re-extracted.
+                // User-supplied .zks archives are kept: they are the extraction source.
                 Console.WriteLine($"Cleaning SavedGame folder: {saveGameDir}");
                 foreach (var file in Directory.GetFiles(saveGameDir))
                 {
+                    if (file.EndsWith(".zks", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
                     File.Delete(file);
                 }
                 Console.WriteLine("SavedGame folder cleaned.");
@@ -163,7 +168,7 @@ class Program
                     Console.WriteLine("  2. Copy a .zks save file to the SavedGame folder");
                     Console.WriteLine($"  3. Configure PathfinderSaveLocation in appsettings.json");
                     Console.WriteLine();
-                    Console.WriteLine("Usage: PathfinderSaveParser [path_to_save_folder_or_zks_file]");
+                    Console.WriteLine("Usage: PathfinderSaveParser [path_to_save_folder]");
                     return;
                 }
             }

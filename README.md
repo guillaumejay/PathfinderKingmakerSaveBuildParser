@@ -1,684 +1,499 @@
 # Pathfinder: Kingmaker Save File Parser
 
-A maintainable C# application designed to parse and export Pathfinder: Kingmaker save files, extracting character build history and kingdom statistics.
+A cross-platform .NET 10 console tool that reads Pathfinder: Kingmaker save files (`.zks`) and exports character builds, equipment, spellbooks, inventory, kingdom statistics, settlements and explored locations as human-readable text and structured JSON.
 
-## Recent Enhancements
+## Project Status
 
-### Enhanced Display Names (v2.2)
-- **Item Names**: 2,362 item names extracted from blueprint `m_DisplayNameText` field
-- **Spell/Ability Names**: 3,720 spell and ability names from `m_DisplayName` field
-  - Example: "Summon Monster III" instead of "Summon Monster I I I Base"
-- **Enchantment Names**: 212 enchantment names from `m_EnchantName` field
-  - Example: "Composite" instead of "Strength Composite"
-- **Location Names**: 244 location names extracted from blueprint `Name` field
-  - Example: "Waterlogged Lowland" instead of "Location G M B E Forgotten Cache"
-- **Item Descriptions**: 771 item descriptions from `m_DescriptionText` field
-  - Displays full item descriptions in inventory.txt and all_characters.txt
-  - Controlled via `ShowItemDescriptions` setting in appsettings.json (default: false)
-  - Example: "This +3 composite longbow grants its wielder a +5 luck bonus to Stealth skill checks..."
-- **Equipment Type Display**: Accessories and notes show slot types
-  - Accessories: [Ring], [Wrist], [Head], [Neck], [Belt], [Shoulders], [Gloves], [Feet]
-  - Notes: [Note]
-- **Bug Fix**: Notes now correctly categorized in "Other" section (not "Usables")
+This project is **complete**. Version **1.17.1** is the final release and no further development is planned. It is published as-is under the MIT License; feel free to fork it.
 
-All display names now match the in-game text, making the output more readable and accurate.
+- Latest release with prebuilt binaries: [GitHub Releases](https://github.com/aivanov306/PathfinderKingmakerSaveBuildParser/releases)
+- Version history: [CHANGELOG.md](CHANGELOG.md)
+- Blueprint database built from game version **2.1.4** (the last Kingmaker release)
 
 ## Features
 
-### Character Build Analysis
-- **Character Name**: Displays character name (including custom names if set)
-- **Race & Class**: Shows racial heritage and all classes with archetypes and levels
-- **Base Attributes**: Displays ability scores (Str, Dex, Con, Int, Wis, Cha)
-- **Skills**: Shows all character skills with calculated bonuses:
-  - Mobility, Athletics, Stealth, Thievery
-  - Knowledge (Arcana), Knowledge (World)
-  - Lore (Nature), Lore (Religion)
-  - Perception, Persuasion, Use Magic Device
-- **Equipment**: Shows equipped weapons, armor, and accessories with enchantments
-  - All 4 weapon sets displayed (main hand and off-hand for each set)
-  - Active weapon set clearly marked with "(Active)" indicator
-  - All armor and accessory slots (body, head, neck, belt, cloak, rings, bracers, gloves, boots)
-  - Quick slots (potions, scrolls, wands, rods) with slot numbers
-  - Equipment types displayed in brackets (e.g., [Greatsword], [Fullplate], [Tower Shield])
-  - Accessory slot types shown (e.g., [Ring], [Wrist], [Head], [Neck], [Belt], [Shoulders])
-  - Item enchantments displayed inline
-  - Distinguishes between empty slots, shields, and dual-wielding configurations
-- **Spellcasting**: Shows spellcasting information for all spellcaster classes
-  - Spell slots per day for each spell level
-  - Complete list of known/available spells organized by level
-  - Supports both spontaneous casters (Bard, Sorcerer) and prepared casters (Wizard, Cleric, etc.)
-  - Displays caster level for each spellbook
-- **Level-by-Level Build History**: Detailed progression showing features, feats, and abilities acquired at each level
+### Character Builds
+- **Name, race, alignment and classes** with archetypes and levels (custom names shown alongside the blueprint name)
+- **Base attributes** (Str, Dex, Con, Int, Wis, Cha): character creation values plus level-up increases
+- **Skills**: allocated ranks for all 11 skills (Mobility, Athletics, Stealth, Thievery, Knowledge Arcana/World, Lore Nature/Religion, Perception, Persuasion, Use Magic Device)
+- **Level-by-level build history**: feats, class features and selections taken at each level, with parameters (e.g. `Weapon Focus (Fauchard)`, `Metamagic (Extend Spell)`)
+- **Equipment**
+  - Active weapon set (or all 4 weapon sets with `IncludeAllWeaponSets`)
+  - Body, head, neck, belt, cloak, rings, bracers, gloves, boots
+  - Quick slots (potions, scrolls, wands, rods)
+  - Equipment types in brackets (`[Fauchard]`, `[Fullplate]`, `[Tower Shield]`, `[Ring]`, `[Belt]`)
+  - Enchantments inline (`Enhancement +3, Corrosive, Destructive`)
+  - Optional full item descriptions
+- **Spellcasting** for every spellbook a character has
+  - Caster level and spell slots per day, including cleric **domain slots** (`2 slots + 1 domain slot`)
+  - Known spells by level and **domain spells** listed separately
+  - Spontaneous casters (Bard, Sorcerer), prepared casters (Wizard, Cleric, Paladin, Ranger, Druid, Alchemist)
 
-### Kingdom Statistics
-- **Kingdom Name & Alignment**: Basic kingdom information
-- **Game Time & Days**: In-game time elapsed (format: "days.hours:minutes:seconds") and calculated day count
-- **Gold**: Current party gold amount
-- **Build Points**: Current BP and per-turn generation
+> **Note on values.** The save file stores base values only. Attributes and skills are shown as *base + level-up points*, without racial, size, class, item or buff modifiers. The game recomputes final values on load, so the in-game character sheet will show higher numbers.
+
+### Kingdom
+- Kingdom name, alignment, days since founding, gold, build points, unrest level
+- All 10 kingdom stats (Community, Loyalty, Military, Economy, Relations, Divine, Arcane, Stability, Culture, Espionage) with value and rank
+- All 10 advisor positions with the assigned advisor, `(Vacant)` or `(Locked)`
+- Optional `BPPerTurn` override, because the save only stores base BP income
 
 ### Inventory
-- **Personal Chest (SharedStash)**: Items stored in player's personal stash
-- **Shared Party Inventory**: Items in the party's shared inventory (m_InventorySlotIndex >= 0)
-- Both inventories saved to separate file with clear sections
-  - Items categorized by type: Weapons, Armor & Shields, Accessories, Usables, Other
-  - Equipment types shown in brackets: [Longsword], [Breastplate], [Ring], [Wrist], [Head], [Note]
-  - Accessories display slot type (Ring, Wrist, Head, Neck, Belt, Shoulders, Gloves, Feet, Shirt)
-  - Notes display [Note] type for easy identification
-  - Usables include potions, scrolls, wands, flasks, alchemist's fire
-  - Item counts displayed for stackable items (x2, x5, etc.)
-  - Total item count and unique item count summary per inventory
-  - Sorted alphabetically within each category
-  - Excludes equipped items (only shows unequipped inventory)
-  - **Enhanced Display Names**: 
-    - 2,362 item names extracted from blueprint `m_DisplayNameText` field
-    - 3,720 spell/ability names, 212 enchantment names, 244 location names
-    - 771 item descriptions available (controlled via ShowItemDescriptions setting)
-    - Shows actual in-game display names (e.g., "Composite" instead of "Strength Composite")
-- **Unrest Level**: Current unrest status
-- **Kingdom Stats**: All 10 kingdom statistics with both value and rank:
-  - Community, Loyalty, Military, Economy, Relations
-  - Divine, Arcane, Stability, Culture, Espionage
-- **Kingdom Advisors**: Shows all 10 advisor positions with current assignments:
-  - Displays advisor names for filled positions
-  - Shows (Vacant) for unlocked positions without advisors
-  - Shows (Locked) for positions that haven't met stat requirements
-  - Special positions require Rank 3 and 60+ value in specific stats:
-    - Grand Diplomat (Community), Warden (Military), Magister (Arcane)
-    - Curator (Loyalty), Minister (Relations)
+- **Personal chest** (shared stash) and **shared party inventory** in one report
+- Items categorised as Weapons, Armor & Shields, Accessories, Usables, Other
+- Equipment type, enchantments, stack counts (`x17`) and optional descriptions
+- Alphabetical within each category; equipped items are excluded
 
-### Settlements & Artisans
-- **Settlement Information**: All kingdom settlements with detailed status
-  - Settlement name, region, and development level (Village, Town, City)
-  - Claimed/Unclaimed status
-  - Complete list of finished buildings
-  - Building counts per settlement
-- **Artisan Details** (for claimed settlements only):
-  - Artisan name and type
-  - Building unlock status (Yes/No)
-  - Tiers unlocked out of 6 maximum
-  - Help project events (if active)
-  - Production timeline (start day and end day)
-  - **Current Production**: Items currently being crafted
-    - Item name with equipment type in brackets [Type]
-    - Enchantments (when available)
-  - **Previous Items**: Complete history of crafted items
-    - Item name with equipment type in brackets [Type]
-    - Enchantments (when available)
-  - Items sorted and categorized for easy tracking
+### Settlements, Artisans and Map
+- Every settlement with region, level (Village/Town/City), claimed status and finished buildings
+- Artisans per claimed settlement: building unlocked, tiers unlocked (of 6), help-project events, production timeline, current and previous crafted items
+- List of all explored world-map locations
 
-### JSON Export
-- **CurrentState.json**: Combined file with complete game state
-
-We can find information:
-- Kingdom statistics and advisors
-- Personal chest and shared inventory
-- All characters with full builds
-- Explored map locations
-- Kingdom settlements with development levels
-
-Detailed structure:
-  - Kingdom: Name, alignment, game time, days, gold, build points, unrest, stats (with ranks), advisor assignments
-  - Inventory: Personal chest and shared inventory, categorized by type (weapons, armor, accessories, usables, other)
-  - Characters: Full character data including name, race, classes, attributes, equipment, spellbooks, level progression
-  - ExploredLocations: List of all explored map locations
-  - Settlements: All settlements with level, name, claimed status, finished buildings, and artisan details:
-    - Artisan information includes building unlock status, tiers unlocked (count/6), help project events
-    - Current production and previous items with full details (name, type, enchantments)
-    - Production timeline (start day and end day)
-- **Separate JSON files**: Individual files for kingdom, inventory, characters, explored locations, and settlements
-- **Structured format**: Properly formatted JSON with indentation for readability
-- **Type information**: Equipment includes type data (weapon types, armor types)
-- **Categorization**: Items grouped by category with totals and counts
-
-### Blueprint Database
-- Comprehensive database with 45,632+ game blueprints
-- Automatic name resolution for features, classes, races, and feats
-- Equipment type information for 2,400+ weapons, armor, and shields
-- Clean, human-readable output with proper spacing
+### Output
+- Six text reports and six JSON files (see [Output](#output)), plus one combined `CurrentState.txt` / `CurrentState.json`
+- Character ordering and exclusion by name pattern
+- Every section can be switched off in `appsettings.json`
 
 ## Quick Start
 
-1. **Run the parser:**
-   ```bash
-   dotnet run --project PathfinderSaveParser
-   ```
+### Option A: Prebuilt release (no .NET required)
 
-2. **The parser will automatically find your save files:**
-   - **Scenario 1**: If `player.json` and `party.json` exist in the `SavedGame/` folder → processes them directly
-   - **Scenario 2**: If `.zks` save files are in the `SavedGame/` folder → extracts and processes them
-   - **Scenario 3**: If `SavedGame/` is empty → searches your default Pathfinder save location and extracts the most recent save
+1. Download the archive for your platform from [Releases](https://github.com/aivanov306/PathfinderKingmakerSaveBuildParser/releases) and extract it.
+2. Run it:
+   - **Windows**: double-click `PathfinderSaveParser.exe`
+   - **Linux / macOS**: `chmod +x PathfinderSaveParser && ./PathfinderSaveParser`
+3. Reports are written to the `Output/` folder next to the executable and echoed to the console.
 
-3. **View results:**
-   - Check console output for full reports
-   - Find saved reports in `Output/kingdom_stats.txt` and `Output/all_characters.txt`
+### Option B: From source
 
-### Configuration (Optional)
+```bash
+dotnet run --project PathfinderSaveParser
+```
 
-Edit `appsettings.json` to customize save file handling and report output:
+Requires the .NET 10 SDK.
 
-#### File Location Settings
+### How the parser finds your save
+
+1. If `player.json` and `party.json` exist in `SavedGame/`, they are used directly.
+2. Otherwise, if a `.zks` archive is in `SavedGame/`, it is extracted and used.
+3. Otherwise, the parser looks in the game's save directory (`PathfinderSaveLocation`) and extracts the most recent save, or the one named in `DefaultSaveFile`.
+
+You can also pass a folder explicitly:
+
+```bash
+PathfinderSaveParser "C:\Path\To\Folder\With\Saves"
+```
+
+Default game save directories:
+
+| Platform | Path |
+|----------|------|
+| Windows  | `%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games` |
+| Linux    | `~/.config/unity3d/Owlcat Games/Pathfinder Kingmaker/Saved Games` |
+| macOS    | `~/Library/Application Support/unity3d/Owlcat Games/Pathfinder Kingmaker/Saved Games` |
+
+## Configuration
+
+Everything is controlled by `appsettings.json` next to the executable. The shipped file is:
 
 ```json
 {
   "PathfinderSaveLocation": "%USERPROFILE%\\AppData\\LocalLow\\Owlcat Games\\Pathfinder Kingmaker\\Saved Games",
-  "DefaultSaveFile": "Auto_1.zks",
-  "BPPerTurn": null
+  "DefaultSaveFile": "",
+  "BPPerTurn": null,
+  "CleanSavedGameFolder": true,
+  "ReportOptions": {
+    "IncludeStats": true,
+    "IncludeSkills": true,
+    "IncludeRace": true,
+    "IncludeClass": true,
+    "IncludeEquipment": true,
+    "IncludeSpellcasting": true,
+    "IncludeLevelHistory": true,
+    "IncludeKingdomStats": true,
+    "IncludeKingdomAdvisors": true,
+    "IncludeInventory": true,
+    "IncludeUnclaimedSettlements": false,
+    "IncludeActiveWeaponSet": true,
+    "IncludeAllWeaponSets": false,
+    "IncludeArmor": true,
+    "IncludeAccessories": true,
+    "ShowEmptySlots": true,
+    "ShowEnchantments": true,
+    "ShowFeatParameters": true,
+    "ShowItemDescriptions": true
+  },
+  "CharacterDisplayOrder": [],
+  "ExcludeCharacters": []
 }
 ```
 
-- **PathfinderSaveLocation**: Default location to search for save files (supports environment variables)
-  - Windows: `%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games`
-  - Linux: `~/.config/unity3d/Owlcat Games/Pathfinder Kingmaker/Saved Games`
-  - macOS: `~/Library/Application Support/unity3d/Owlcat Games/Pathfinder Kingmaker/Saved Games`
-- **DefaultSaveFile**: Specific save file to use (e.g., "Auto_1.zks", "Manual_3.zks")
-  - If specified and exists → uses that exact save file
-  - If specified but doesn't exist → falls back to the most recently modified save
-  - If empty or not specified → always uses the most recently modified save
-- **BPPerTurn**: Build Points per turn override (optional)
-  - The save file only contains base BP income (excludes building bonuses and trade agreements)
-  - Set to `null` (default) → displays "Unknown" in reports
-  - Set to a number (e.g., `15`) → displays that value instead
-  - Use this to manually specify your actual BP per turn including all modifiers
+### File location settings
 
-#### Report Options
+| Setting | Meaning |
+|---------|---------|
+| `PathfinderSaveLocation` | Game save directory used when `SavedGame/` has nothing to parse. Environment variables such as `%USERPROFILE%` are expanded. |
+| `DefaultSaveFile` | A specific save to use, e.g. `"Auto_1.zks"` or `"Manual_3.zks"`. If it does not exist, or is empty, the most recently modified save is used. |
+| `BPPerTurn` | Build Points per turn to display. The save stores only base income (no buildings or trade agreements), so `null` prints `Unknown`; set a number to print your real value. |
+| `CleanSavedGameFolder` | When `true`, previously extracted files in `SavedGame/` are deleted on every run so the newest save is always re-extracted. `.zks` archives you placed there are kept. Set to `false` if you copy `player.json` / `party.json` into `SavedGame/` by hand. |
 
-Control what information is included in generated reports:
+### Report options
+
+| Option | Controls |
+|--------|----------|
+| `IncludeStats` | Ability scores |
+| `IncludeSkills` | Skill ranks |
+| `IncludeRace` | Race line |
+| `IncludeClass` | Classes, archetypes and levels |
+| `IncludeEquipment` | The whole equipment section |
+| `IncludeSpellcasting` | Spell slots, known spells, domain spells |
+| `IncludeLevelHistory` | Level-by-level build history |
+| `IncludeKingdomStats` | Kingdom report and JSON |
+| `IncludeKingdomAdvisors` | Advisor table inside the kingdom report |
+| `IncludeInventory` | Inventory report and JSON |
+| `IncludeUnclaimedSettlements` | Also list regions you have not claimed |
+| `IncludeActiveWeaponSet` | Show the active weapon set |
+| `IncludeAllWeaponSets` | Show all 4 weapon sets, marking the active one |
+| `IncludeArmor` | Body armor slot |
+| `IncludeAccessories` | Head, neck, belt, cloak, rings, bracers, gloves, boots |
+| `ShowEmptySlots` | Print `(empty)` slots instead of hiding them |
+| `ShowEnchantments` | Enchantments in parentheses after item names |
+| `ShowFeatParameters` | Feat parameters such as weapon type or spell school |
+| `ShowItemDescriptions` | Full in-game item descriptions in equipment and inventory |
+
+Examples:
+- Classes only: set `IncludeStats`, `IncludeSkills`, `IncludeEquipment`, `IncludeSpellcasting`, `IncludeLevelHistory` to `false`
+- Compact equipment view: set `ShowEmptySlots`, `ShowEnchantments`, `ShowItemDescriptions` to `false`
+
+### Character ordering and filtering
 
 ```json
-"ReportOptions": {
-  "IncludeStats": true,              // Character ability scores (Str, Dex, etc.)
-  "IncludeSkills": true,             // Character skills (Persuasion, Stealth, etc.)
-  "IncludeRace": true,               // Character race
-  "IncludeClass": true,              // Classes, levels, and archetypes
-  "IncludeEquipment": true,          // All equipment sections
-  "IncludeLevelHistory": true,       // Level-by-level feat progression
-  "IncludeKingdomStats": true,       // Kingdom statistics report
-  "IncludeKingdomAdvisors": true,    // Kingdom advisor assignments
-  "IncludeInventory": true,          // Personal chest inventory
-  "IncludeUnclaimedSettlements": false, // Include unclaimed regions in settlements export
-  "IncludeActiveWeaponSet": true,    // Currently equipped weapons
-  "IncludeArmor": true,              // Equipped armor
-  "IncludeAccessories": true,        // Rings, belts, cloaks, etc.
-  "ShowEmptySlots": true,            // Display empty equipment slots
-  "ShowEnchantments": true,          // Show item enchantments in parentheses
-  "ShowFeatParameters": true,        // Show weapon types/schools in feat names
-  "ShowItemDescriptions": false,     // Show item descriptions (inventory + equipment)
-  "IncludeSpellcasting": true        // Show spell slots and available/known spells
+"CharacterDisplayOrder": ["Melaku", "Regongar", "Harrim", "Tristian", "Jubilost", "Amiri", "Smilodon"],
+"ExcludeCharacters": ["Tartuccio"]
+```
+
+- `CharacterDisplayOrder`: characters whose name starts with or contains a pattern (case-insensitive) come first, in this order. Everyone else follows alphabetically. `"Smilodon"` matches `"Animal Companion Unit Smilodon"`.
+- `ExcludeCharacters`: characters matching a pattern are dropped from both text and JSON output.
+
+## Output
+
+All files are written to `Output/` next to the executable.
+
+| Text | JSON | Content |
+|------|------|---------|
+| `kingdom_stats.txt` | `kingdom_stats.json` | Kingdom name, alignment, days, gold, BP, unrest, stats with ranks, advisors |
+| `inventory.txt` | `inventory.json` | Personal chest and shared party inventory, categorised |
+| `all_characters.txt` | `all_characters.json` | Every playable character: main hero, companions, animal companions |
+| `explored_locations.txt` | `explored_locations.json` | Explored world-map locations |
+| `settlements.txt` | `settlements.json` | Settlements, buildings and artisans by region |
+| `CurrentState.txt` | `CurrentState.json` | All of the above combined |
+
+JSON output mirrors the text reports and adds type information (weapon and armor types, blueprint categories), so it is suitable for spreadsheets, scripts or other tools.
+
+**Note**: mercenaries (custom hired characters) have not been tested and may not parse correctly.
+
+## Example Output
+
+### Kingdom
+
+```
+=== KINGDOM STATISTICS ===
+
+Kingdom Name: Ушлые земли
+Alignment: LawfulGood
+Kingdom Days: 1132
+Gold: 309 210
+Build Points: 1225
+Build Points Per Turn: Unknown
+Unrest Level: Stable
+
+Kingdom Stats:
+  Community       Value: 156  Rank: 4
+  Loyalty         Value: 221  Rank: 6
+  Military        Value: 249  Rank: 5
+  Economy         Value: 343  Rank: 6
+  Relations       Value: 147  Rank: 5
+  Divine          Value: 119  Rank: 4
+  Arcane          Value: 138  Rank: 5
+  Stability       Value: 174  Rank: 5
+  Culture         Value: 168  Rank: 6
+  Espionage       Value:  85  Rank: 2
+
+Advisors:
+  Regent               Valerie
+  Counsilor            Tristian
+  General              Regongar
+  Treasurer            Jubilost
+  Grand Diplomat       Linzi
+  High Priest          Harrim
+  Magister             Octavia
+  Warden               Capital Kesten
+  Curator              Capital Collector
+  Minister             Ekun
+```
+
+### Character (abridged)
+
+```
+=== CHARACTER BUILD ANALYSIS ===
+
+Character Name: Linzi
+
+BUILD SUMMARY
+================================================================================
+Stats (base values + level-up allocated points, without racial/class/item/size modifiers): Str 10, Dex 14, Con 14, Int 14, Wis 10, Cha 18
+
+Skills (allocated points, without racial/class/item/size modifiers):
+  Mobility: 3
+  Stealth: 8
+  Thievery: 17
+  Knowledge (Arcana): 11
+  Knowledge (World): 10
+  Lore (Religion): 1
+  Perception: 17
+  Persuasion: 2
+  Use Magic Device: 16
+
+Race - Halfling Race
+Alignment - Chaotic Good
+Class - Bard Class 17
+
+
+LEVEL-BY-LEVEL BUILD HISTORY
+================================================================================
+Level 1: Extra Performance
+Level 2: Canny Observer
+Level 3: Lingering Performance
+Level 5: Skill Focus Selection, Skill Focus — Trickery
+Level 6: Weapon Focus (LightCrossbow)
+Level 7: Point-Blank Shot
+Level 9: Spell Penetration
+Level 10: Combat Trick, Precise Shot
+...
+
+EQUIPMENT
+================================================================================
+
+Active Weapon Set (Set 1):
+  Main Hand:  Escapist's Crossbow [Light Crossbow] (Shock, Enhancement +3, Speed)
+    This +3 speed shock light crossbow grants its wielder the ability to cast dimension door spell once per day as a 8th level wizard.
+  Off Hand:   (empty)
+
+Armor & Accessories:
+  Body      : Chainshirt +3 [Chainshirt] (Enhancement +3)
+  Head      : Headband of Alluring Charisma +6 (Charisma 6)
+  Neck      : Clockwork Pendant (Clockwork Pendant Enchantment)
+  Belt      : Belt of Physical Form +4 (Dexterity 4, Constitution 4)
+  Cloak     : Cloak of Resistance +4 (Resistance 4)
+  Ring 1    : Shelyn's Embrace
+  Ring 2    : Ring of Protection +5 (Deflection 5)
+  Bracers   : (empty)
+  Gloves    : Trapspringer's Gloves (Thievery 5)
+  Boots     : Boots of Elvenkind (Mobility 5)
+
+Quick Slots (Potions, Scrolls, Rods, Wands):
+  Slot 1: Wand Of Dominate Animal 50
+  Slot 2: Potion Of Cure Moderate Wounds
+  Slot 3: Extend Metamagic Rod
+  Slot 4: Potion Of Cure Moderate Wounds
+
+SPELLCASTING
+================================================================================
+
+Bard Spellbook (Caster Level 17)
+------------------------------------------------------------
+Spell Slots per Day:
+  Level 1: 8 slots
+  Level 2: 7 slots
+  Level 3: 7 slots
+  Level 4: 6 slots
+  Level 5: 6 slots
+  Level 6: 3 slots
+
+Known Spells:
+  Level 0: Daze, Resistance, Light, Flare
+  Level 1: Ear-Piercing Scream, Cure Light Wounds, Hideous Laughter, Summon Monster I, Grease, Feather Step
+  Level 2: Hold Person, Heroism, Cure Moderate Wounds, Glitterdust, Blur, Rage
+  ...
+```
+
+A cleric spellbook additionally shows `Level 9: 2 slots + 1 domain slot` and a separate `Domain Spells:` list.
+
+### Kingdom JSON (abridged)
+
+```json
+{
+  "Name": "Ушлые земли",
+  "Alignment": "LawfulGood",
+  "KingdomDays": 1132,
+  "Gold": 309210,
+  "BuildPoints": 1225,
+  "UnrestLevel": "Stable",
+  "Stats": [
+    { "Type": "Community", "Value": 156, "Rank": 4 },
+    { "Type": "Loyalty", "Value": 221, "Rank": 6 }
+  ],
+  "Advisors": [
+    { "Position": "Regent", "Advisor": "Valerie", "Status": "Assigned" }
+  ]
 }
 ```
-
-**Examples:**
-- Minimal output (classes only): Set `IncludeStats`, `IncludeEquipment`, `IncludeSpellcasting`, `IncludeLevelHistory` to `false`
-- Equipment focus: Set `IncludeStats`, `IncludeRace`, `IncludeClass`, `IncludeLevelHistory` to `false`
-- Clean view: Set `ShowEmptySlots` and `ShowEnchantments` to `false`
-
-#### Character Display Options
-
-Control which characters appear and in what order:
-
-```json
-"CharacterDisplayOrder": [
-  "Melaku",
-  "Regongar",
-  "Harrim",
-  "Tristian",
-  "Jubilost",
-  "Amiri",
-  "Smilodon"
-],
-"ExcludeCharacters": [
-  "Tartuccio"
-]
-```
-
-- **CharacterDisplayOrder**: Array of character name patterns (case-insensitive, partial match)
-  - Characters matching these patterns appear first in the specified order
-  - Remaining characters appear after, sorted alphabetically
-  - Example: "Smilodon" matches "Animal Companion Unit Smilodon"
-- **ExcludeCharacters**: Array of character name patterns to exclude from reports
-  - Characters matching these patterns will not appear in the output
-  - Uses case-insensitive partial matching
-  - Example: "Tartuccio" excludes any character with that name
-
-**Manual Options:**
-- Copy extracted `player.json` and `party.json` to `SavedGame/` folder, or
-- Copy a `.zks` save file to `SavedGame/` folder
 
 ## Project Structure
 
 ```
 PathfinderKingmakerSaveBuildParser/
-├── PathfinderSaveParser.sln          # Solution file
-├── PathfinderSaveParser/
-│   ├── PathfinderSaveParser.csproj   # Main project file
-│   ├── appsettings.json              # Configuration (default save location)
-│   ├── blueprint_database.json       # Blueprint name database (45,632+ entries)
-│   ├── README.txt                     # End-user instructions (copied to output)
-│   ├── Program.cs                     # Main entry point
+├── PathfinderSaveParser.sln
+├── README.md / CHANGELOG.md / LICENSE
+├── scripts/
+│   └── build-releases.ps1             # Self-contained builds for win-x64, linux-x64, osx-x64, osx-arm64
+├── PathfinderSaveParser/              # Main console application
+│   ├── PathfinderSaveParser.csproj    # Version is maintained here
+│   ├── Program.cs                     # Entry point: save discovery, orchestration, filtering/ordering
+│   ├── appsettings.json               # Runtime configuration (copied to output)
+│   ├── blueprint_database.json        # Generated GUID → name/type/description database (copied to output)
+│   ├── README.txt                     # End-user instructions shipped with releases
 │   ├── Models/
-│   │   ├── SaveFileModels.cs         # Kingdom & player save models
-│   │   └── CharacterModels.cs        # Character & progression models
+│   │   ├── SaveFileModels.cs          # player.json models (PlayerSaveFile, Kingdom, Region, InventoryItem…)
+│   │   ├── CharacterModels.cs         # Character/progression models
+│   │   ├── JsonOutputModels.cs        # Output DTOs (*Json: CurrentStateJson, CharacterJson, EquipmentJson…)
+│   │   └── ReportOptions.cs           # ReportOptions flags and CharacterReport
+│   └── Services/
+│       ├── RefResolver.cs             # Indexes $id and resolves $ref pointers
+│       ├── BlueprintLookupService.cs  # GUID → name / equipment type / blueprint type / description
+│       ├── ItemCategorizationService.cs # Weapons / Armor / Accessories / Usables / Other
+│       ├── SaveFileExtractor.cs       # Finds and extracts .zks archives
+│       ├── SaveFileInspector.cs       # File metadata for the console header
+│       ├── CharacterParser.cs         # EnhancedCharacterParser: builds, stats, skills, level history, formatting
+│       ├── EquipmentParser.cs         # Weapon sets, armor, accessories, quick slots
+│       ├── SpellbookParser.cs         # Spellbooks, slots, known and domain spells
+│       ├── InventoryParser.cs         # Personal chest and shared inventory
+│       ├── KingdomStatsParser.cs      # Kingdom stats and advisors
+│       ├── JsonOutputBuilder.cs       # Parsed data → *Json models
+│       ├── JsonFileGenerator.cs       # Writes the JSON files
+│       └── TextFileGenerator.cs       # Writes the text reports
+├── PathfinderSaveParser.Tests/        # xUnit tests (102 tests)
+│   ├── README.md
+│   ├── Models/JsonOutputModelsTests.cs
 │   ├── Services/
-│   │   ├── KingdomStatsParser.cs     # Kingdom statistics parser
-│   │   ├── CharacterParser.cs        # Character build parser with $ref resolution
-│   │   ├── EquipmentParser.cs        # Equipment and item parser
-│   │   ├── SpellbookParser.cs        # Spellcasting information parser
-│   │   ├── SaveFileExtractor.cs      # .zks save file extraction service
-│   │   ├── RefResolver.cs            # JSON $ref pointer resolver
-│   │   ├── BlueprintLookupService.cs # Blueprint GUID to name resolver
-│   │   ├── SaveFileInspector.cs      # Save file metadata inspector
-│   │   ├── TextFileGenerator.cs      # Text report file generation service
-│   │   └── JsonFileGenerator.cs      # JSON output file generation service
-│   ├── SavedGame/                     # Extracted save files location (auto-created)
-│   │   └── README.txt                 # Instructions for save file placement
-│   └── Output/                        # Generated reports (auto-created on build)
-│       ├── kingdom_stats.txt          # Kingdom statistics (text)
-│       ├── inventory.txt              # Inventory lists (text)
-│       ├── all_characters.txt         # Character builds (text)
-│       ├── explored_locations.txt     # Explored map locations (text)
-│       ├── settlements.txt            # Kingdom settlements and buildings (text)
-│       ├── CurrentState.txt           # Combined text file with all data
-├── PathfinderSaveParser.Tests/
-│   ├── PathfinderSaveParser.Tests.csproj  # Test project file
-│   ├── README.md                      # Test documentation
-│   ├── Models/
-│   │   └── JsonOutputModelsTests.cs   # Model structure tests
-│   ├── Services/
-│   │   ├── JsonOutputBuilderEnchantmentTests.cs  # Enchantment parsing tests
-│   │   ├── TextFileGeneratorTests.cs  # Text output formatting tests
-│   │   └── BlueprintLookupTests.cs    # Blueprint service tests
-│   └── Integration/
-│       └── CompleteWorkflowTests.cs   # End-to-end workflow tests
-│       ├── CurrentState.json          # Combined game state (JSON)
-│       ├── kingdom_stats.json         # Kingdom data (JSON)
-│       ├── inventory.json             # Inventory data (JSON)
-│       ├── all_characters.json        # Character data (JSON)
-│       ├── explored_locations.json    # Explored map locations (JSON)
-│       └── settlements.json           # Kingdom settlements and buildings (JSON)
-├── BlueprintBuilder/
-│   └── Program.cs                     # Utility to rebuild blueprint database
-└── Blueprints2.1.4/                   # Blueprint dump folder (not in repository)
-    └── Blueprints.txt                 # Game blueprint definitions
+│   │   ├── BlueprintLookupTests.cs
+│   │   ├── CharacterParserTests.cs
+│   │   ├── ItemCategorizationTests.cs
+│   │   ├── JsonOutputBuilderEnchantmentTests.cs
+│   │   └── TextFileGeneratorTests.cs
+│   └── Integration/CompleteWorkflowTests.cs
+├── BlueprintBuilder/                  # Regenerates blueprint_database.json from a game blueprint dump
+│   └── Program.cs
+└── Blueprints2.1.4/                   # Blueprint dump (not in the repository)
 ```
 
-## Getting Started
+At runtime the application creates `SavedGame/` (extracted saves) and `Output/` (reports) next to the executable.
+
+## Building
 
 ### Prerequisites
-- .NET 8.0 SDK or later
-- Visual Studio 2022, Visual Studio Code, or Rider
+- .NET 10 SDK (Visual Studio 2022 17.14+, VS Code or Rider optional)
 
-### Installation
+### Build, run, test
 
-1. **Clone or download this project**
-
-2. **Restore dependencies:**
-   ```bash
-   cd SaveFeatParser
-   dotnet restore
-   ```
-
-3. **Run the parser:**
-   - The application automatically finds and extracts `.zks` save files
-   - No manual extraction needed - just run the parser and it will handle everything
-   - Optionally configure `DefaultSaveFile` in `appsettings.json` to use a specific save file
-
-### Usage
-
-#### Option 1: Run with default location (SavedGame folder)
 ```bash
+dotnet build PathfinderSaveParser.sln
 dotnet run --project PathfinderSaveParser
+dotnet test PathfinderSaveParser.Tests
 ```
 
-#### Option 2: Specify custom save location
-```bash
-dotnet run --project PathfinderSaveParser -- "C:\Path\To\Extracted\SavedGame"
+The test suite has 102 tests across models, services and integration scenarios. See [PathfinderSaveParser.Tests/README.md](PathfinderSaveParser.Tests/README.md).
+
+### Release archives
+
+```powershell
+.\scripts\build-releases.ps1            # version read from PathfinderSaveParser.csproj
+.\scripts\build-releases.ps1 -Version 1.17.1
 ```
 
-#### Option 3: Build and run executable
-```bash
-dotnet build -c Release
-cd PathfinderSaveParser/bin/Release/net8.0
+This publishes self-contained single-file builds for `win-x64`, `linux-x64`, `osx-x64` and `osx-arm64` into `releases/` (about 30 MB each; no .NET installation required on the target machine).
 
-# Windows:
-PathfinderSaveParser.exe
+## Blueprint Database
 
-# Linux/macOS:
-chmod +x PathfinderSaveParser  # First time only
-./PathfinderSaveParser
+`blueprint_database.json` maps game GUIDs to readable data and is loaded at startup:
 
-# Or use .NET directly on any platform:
-dotnet PathfinderSaveParser.dll
+| Section | Entries | Content |
+|---------|---------|---------|
+| `Names` | 47,022 | Blueprint names; includes 2,362 item names, 3,720 spell/ability names, 212 enchantment names and 244 location names taken from the in-game display text |
+| `EquipmentTypes` | 2,406 | Weapon, armor and shield types (`Longsword`, `Fullplate`, `Tower Shield`) |
+| `BlueprintTypes` | 4,134 | Blueprint class names (`BlueprintItemWeapon`, `BlueprintItemArmor`, …) |
+| `Descriptions` | 771 | Item descriptions |
+
+Unknown GUIDs are printed as `Blueprint_<guid>` so they can be looked up by hand.
+
+### Regenerating the database
+
+The current database was built from the game 2.1.4 blueprint dump published in the [ArcemiPathfinderKingmakerTools](https://github.com/jaygumji/ArcemiPathfinderKingmakerTools) repository.
+
+1. Create a folder whose name starts with `Blueprints` in the solution root (e.g. `Blueprints2.1.4/`).
+2. Put `Blueprints.txt` and the blueprint JSON subfolders (`Kingmaker.Blueprints.Items.Weapons.BlueprintItemWeapon/` etc.) inside it.
+3. Run `dotnet run --project BlueprintBuilder` from the solution root.
+
+The builder filters out dialog, cutscene, AI and debug entries, normalises names (`PowerAttackFeature` → `Power Attack`), extracts equipment types from the weapon/armor/shield JSON, and pulls display names and descriptions from `m_DisplayNameText`, `m_DisplayName`, `m_EnchantName`, `Name` and `m_DescriptionText`. The result is written to `PathfinderSaveParser/blueprint_database.json`.
+
+## Architecture
+
+```
+Save File (.zks) → SaveFileExtractor → player.json + party.json
+                                             ↓
+                                RefResolver (indexes $id / $ref)
+                                             ↓
+        Character / Equipment / Spellbook / Inventory / Kingdom parsers
+                                             ↓
+                                 JsonOutputBuilder (*Json models)
+                                    ↙                    ↘
+                          TextFileGenerator         JsonFileGenerator
 ```
 
-### Output
+- **`$id` / `$ref` resolution.** Save files reference objects by pointer everywhere (companions, stats, items). `RefResolver` indexes all `$id` values once and every parser resolves through it. Never read nested save data without resolving first.
+- **Parse once, format twice.** Parsers produce `*Json` models; the text and JSON generators only format them.
+- **Resilience.** Each character and item is parsed in its own try/catch so one corrupt entry does not abort the whole report.
+- **Enchantments** appear in three shapes in the save: `null`, a plain string, or an array of objects; shared inventory uses `m_Enchantments.m_Facts[]`. All three are handled.
+- **Item categorisation** uses, in order: blueprint type from the database, `$type` from the save, equipment type from the database, then name heuristics.
 
-The application generates the following reports in the `Output/` folder and displays text output in the console:
+### Dependencies
+- Newtonsoft.Json 13.0.4
+- Microsoft.Extensions.Configuration (+ Binder, Json) 10.0.1
+- System.IO.Compression (built in) for `.zks` extraction
+- Tests: xUnit 2.5.3, Moq 4.20.72
 
-#### Text Files (Human-readable reports)
-1. **kingdom_stats.txt** - Kingdom statistics with values and ranks
-2. **inventory.txt** - Personal chest and shared party inventory
-3. **all_characters.txt** - Complete build analysis for all characters (main + companions)
-4. **explored_locations.txt** - All explored map locations
-5. **settlements.txt** - Kingdom settlements and buildings by region
-6. **CurrentState.txt** - Combined file containing all text data from the above files
-
-#### JSON Files (Structured data for programmatic access)
-1. **CurrentState.json** - Combined file containing all game state data:
-   - Kingdom statistics and advisors
-   - Personal chest and shared inventory
-   - All character builds with attributes, classes, equipment, spells, and progression
-   - Explored map locations
-   - Kingdom settlements with buildings
-2. **kingdom_stats.json** - Kingdom data in JSON format
-3. **inventory.json** - Both inventories in JSON format with categorization
-4. **all_characters.json** - All character builds in JSON format
-5. **explored_locations.json** - All explored map locations in JSON format
-6. **settlements.json** - Kingdom settlements and buildings in JSON format
-
-The JSON files provide structured data suitable for external tools, data analysis, or integration with other applications.
-
-## Example Output
-
-### Kingdom Stats
-```
-=== KINGDOM STATISTICS ===
-
-Kingdom Name: Barony of the Stolen Lands
-Alignment: LawfulGood
-Gold: 55 468
-Unrest Level: Worried
-Build Points: 39 (Per Turn: 8)
-
-Kingdom Stats:
-------------------------------------------------------------
-Stat                 Value           Rank      
-------------------------------------------------------------
-Community            50              3         
-Loyalty              67              3         
-Military             45              3         
-Economy              74              3         
-Relations            14              0         
-Divine               13              1         
-Arcane               17              0         
-Stability            20              0         
-Culture              9               1         
-Espionage            0               0         
-------------------------------------------------------------
-
-Kingdom Advisors:
-------------------------------------------------------------
-Position                  Advisor
-------------------------------------------------------------
-Regent                    Valerie
-Counsilor                 Jhod Kavken
-General                   Regongar
-Treasurer                 Jubilost
-Grand Diplomat            (Locked)
-High Priest               Harrim
-Magister                  (Locked)
-Warden                    (Locked)
-Curator                   Storyteller
-Minister                  (Locked)
-------------------------------------------------------------
-```
-
-### Character Build
-```
-=== CHARACTER BUILD ANALYSIS ===
-
-Character Name: Valerie
-
-BUILD SUMMARY
-================================================================================
-Stats: Str 14, Dex 14, Con 19, Int 9, Wis 10, Cha 16
-
-Skills:
-  Mobility: +8
-  Persuasion: +16
-  Perception: +4
-  Knowledge (Arcana): -1
-  Stealth: +2
-  Thievery: +2
-  Use Magic Device: +13
-
-Race - Human Race
-Class - Fighter Class 9 (Tower Shield Specialist Archetype), Rogue Class 1 (Thug Archetype)
-
-
-EQUIPMENT
-================================================================================
-
-Weapon Set 1 (Active):
-  Main Hand:  Scepter Of Woe [Heavy Mace] (Enhancement 3, Scepter Immunity)
-  Off Hand:   Tower Shield [Tower Shield]
-
-Weapon Set 2:
-  Main Hand:  (empty)
-  Off Hand:   (empty)
-
-Weapon Set 3:
-  Main Hand:  (empty)
-  Off Hand:   (empty)
-
-Weapon Set 4:
-  Main Hand:  (empty)
-  Off Hand:   (empty)
-
-Armor & Accessories:
-  Body      : Fullplate Standart Plus 2 [Fullplate] (Armor Enhancement Bonus 2)
-  Head      : Headband Of Charisma 2 [Head] (Charisma 2)
-  Neck      : Amulet Of Natural Armor 2 [Neck] (Natural Armor Enhancement 2)
-  Belt      : Belt Of Dexterity Constitution 4 [Belt] (Dexterity 4, Constitution 4)
-  Cloak     : Cloak Wyvern Item [Shoulders] (Cloak Of Wyvern Enchantment, Natural Armor Enhancement 2)
-  Ring 1    : Ring Of Protection 2 [Ring] (Deflection 2)
-  Ring 2    : (empty)
-  Bracers   : (empty)
-  Gloves    : Crazy Scientists Gloves Item [Gloves] (Acid Resistance 15 Enchant, Fire Resistance 15 Enchant)
-  Boots     : Boots Of Swift Foot [Feet] (Speed Increase)
-
-Quick Slots (Potions, Scrolls, Rods, Wands):
-  Slot 1: Potion Of Cure Light Wounds
-  Slot 2: Potion Of Shield Of Faith
-
-
-LEVEL-BY-LEVEL BUILD HISTORY
-================================================================================
-Level 0: Toughness
-Level 1: Dodge, Exotic Weapon Proficiency Selection, Bastard Sword Proficiency
-Level 2: Weapon Focus
-Level 3: Dazzling Display Feature
-Level 4: Outflank
-Level 5: Power Attack Feature
-Level 6: Shatter Defenses
-Level 7: Cornugon Smash
-Level 8: Blind Fight
-Level 9: Diehard
-```
-
-### All Characters Output
-The parser extracts complete builds for:
-- Your main character (with custom name if set)
-- All default companions: Linzi, Tartuccio, Jaethal, Harrim, Valerie, Amiri, Regongar, Octavia, Tristian, Ekun, Jubilost, Kalikke, Kanerah, Nok-Nok
-- Animal companions (if present)
-
-**Note**: Mercenaries have not been tested and may not parse correctly.
-
-## Customization
-
-### Updating the Blueprint Database
-
-The application uses a comprehensive blueprint database (`blueprint_database.json`) with 45,632+ blueprint names and 2,400+ equipment types extracted from the game files. This database is automatically loaded at startup.
-
-**Database Structure:**
-- `Names`: Dictionary mapping blueprint GUIDs to readable names (47,022 entries)
-  - Includes 2,362 item names, 3,720 spell/ability names, 212 enchantment names, 244 location names
-- `EquipmentTypes`: Dictionary mapping equipment GUIDs to weapon/armor/shield types (2,406 entries)
-- `BlueprintTypes`: Dictionary mapping blueprint GUIDs to type classifications (4,134 entries)
-- `Descriptions`: Dictionary mapping item GUIDs to descriptions (771 entries)
-
-To regenerate the blueprint database (e.g., after a game update):
-
-1. Obtain the updated blueprint files from the game's blueprint dump
-   - The current dump (v2.1.4) was obtained from [Pathfinder-Kingmaker-Blueprints](https://github.com/jaygumji/ArcemiPathfinderKingmakerTools) repository
-   - Credit to the repository author for maintaining these blueprint dumps
-2. Create a folder starting with `Blueprints` (e.g., `Blueprints2.1.4`, `Blueprints2.1.5`) in the solution root directory
-3. Place the `Blueprints.txt` file inside that folder
-   - Ensure the folder also contains the blueprint JSON subfolders (e.g., `Kingmaker.Blueprints.Items.Weapons.BlueprintItemWeapon/`)
-4. Run the BlueprintBuilder utility from the solution root:
-   ```bash
-   dotnet run --project BlueprintBuilder
-   ```
-5. The utility will:
-   - Automatically find any folder starting with `Blueprints*`
-   - Extract blueprint names from `Blueprints.txt`
-   - Extract equipment types from weapon, armor, and shield blueprint JSON files
-   - Generate `blueprint_database.json` in the `PathfinderSaveParser` folder (if it exists)
-   - Otherwise save to the solution root directory
-6. The file will automatically be copied to the output directory during build
-
-**What BlueprintBuilder Does:**
-- Filters out unnecessary entries (dialog, cutscene, AI, debug, temporary entries)
-- Normalizes blueprint names (adds spacing, removes redundant suffixes)
-- Extracts weapon types from `BlueprintItemWeapon` JSON files
-- Extracts armor types from `BlueprintItemArmor` JSON files  
-- Extracts shield types from `BlueprintItemShield` JSON files (via armor component references)
-- Extracts item display names from `m_DisplayNameText` field (2,362 items)
-- Extracts spell/ability names from `m_DisplayName` field (3,720 entries)
-- Extracts enchantment names from `m_EnchantName` field (212 entries)
-- Extracts location names from `Name` field (244 locations)
-- Extracts item descriptions from `m_DescriptionText` field (771 descriptions)
-
-### Extending the Parser
-
-The application is designed to be maintainable and extensible:
-
-1. **Add new models**: Create new classes in the `Models/` folder
-2. **Add new parsers**: Create new services in the `Services/` folder
-3. **Modify output format**: Edit the parser services to change report formatting
-4. **Handle new JSON structures**: The `RefResolver` service handles `$id` and `$ref` patterns automatically
+### Save file format
+- `.zks` is a ZIP archive containing `player.json` (kingdom, ~1–2 MB), `party.json` (characters and items, ~5–11 MB), per-area JSON files and fog-of-war PNGs.
+- `party.json` `m_EntityData[]` holds every entity; only entries with a `Descriptor.Progression` are playable characters.
+- Character names come from blueprints (`Descriptor.Blueprint` GUID), with `CustomName` for renamed characters.
 
 ## Troubleshooting
 
-### Save Files Not Loading
-- The application automatically extracts `.zks` archives - no manual extraction needed
-- If automatic extraction fails:
-  - Verify the `PathfinderSaveLocation` path in `appsettings.json` is correct
-  - Ensure the `.zks` file exists in either the `SavedGame/` folder or default Pathfinder location
-  - Check that you have read permissions for the save files and folders
-- If `DefaultSaveFile` is configured but not found, the parser falls back to the most recent save
-- Check the console output for detailed extraction status and error messages
+**No save files found**
+- Check `PathfinderSaveLocation` in `appsettings.json`, or copy a `.zks` file into `SavedGame/`.
+- With `CleanSavedGameFolder: true`, manually copied `player.json` / `party.json` are deleted on start. Set it to `false` for that workflow.
+- The console prints where it searched and why extraction failed.
 
-### Missing Character Data
-- The parser uses reference resolution to handle `$id` and `$ref` patterns
-- All companions should be found automatically, including those not in the active party
-- Check the console output for parsing errors
-- Some data may only be available at certain game stages
+**Missing characters**
+- All companions are found, including those not in the active party. Mercenaries are untested.
+- Check the console for per-character parsing errors.
 
-### Unknown Blueprints
-- The database includes 45,632+ blueprints from game version 2.1.4
-- If you see `Blueprint_[GUID]` in output, the blueprint may be from a different game version
-- Regenerate the blueprint database using the BlueprintBuilder utility
-- Unknown blueprints are displayed with their GUID for reference
+**`Blueprint_<guid>` in the output**
+- The GUID is not in the database (different game version or DLC content). Regenerate the database from a matching blueprint dump.
 
-## Technical Details
-
-### Dependencies
-- **Newtonsoft.Json** (v13.0.4): JSON serialization/deserialization
-- **Microsoft.Extensions.Configuration** (v10.0.1): Configuration file support
-- **Microsoft.Extensions.Configuration.Json** (v10.0.1): JSON configuration provider
-- **System.IO.Compression**: ZIP archive extraction for .zks files
-- **.NET 8.0**: Runtime framework
-
-### Architecture
-- **Models**: POCOs representing save file structure
-- **Services**: 
-  - `RefResolver`: Handles JSON `$id` and `$ref` pointer resolution
-  - `CharacterParser`: Parses character builds using dynamic JSON traversal
-  - `EquipmentParser`: Extracts equipped items, weapons, and armor with enchantments
-  - `SpellbookParser`: Parses spellcasting information, spell slots, and known spells
-  - `KingdomStatsParser`: Extracts kingdom statistics
-  - `SaveFileExtractor`: Automatically extracts `.zks` archives and locates save files
-  - `BlueprintLookupService`: Resolves GUIDs to human-readable names
-  - `SaveFileInspector`: Provides file metadata
-  - `TextFileGenerator`: Generates all text report files (kingdom_stats.txt, all_characters.txt, inventory.txt, settlements.txt, explored_locations.txt, CurrentState.txt)
-  - `JsonFileGenerator`: Generates all JSON output files (kingdom_stats.json, all_characters.json, inventory.json, settlements.json, explored_locations.json, CurrentState.json)
-- **Program**: Entry point and orchestration with three-tier automatic save file loading
-
-### Key Features
-- **Automatic Save File Loading**: Three-tier system automatically finds and extracts save files:
-  1. Checks for JSON files in SavedGame folder
-  2. Extracts .zks archives from SavedGame folder
-  3. Searches default Pathfinder location and extracts the most recent save (or configured default)
-- **Reference Resolution**: The parser handles Pathfinder's complex `$id`/`$ref` pattern, which is essential for parsing companion data
-- **Blueprint Database**: 45,632+ entries provide comprehensive name resolution
-- **Name Normalization**: Automatic PascalCase to readable format conversion (e.g., "PowerAttackFeature" → "Power Attack Feature")
-- **Custom Names**: Displays custom character names alongside blueprint names
-- **Filtering**: Removes 34,000+ unnecessary dialog/cutscene entries from the database
-- **Configurable Defaults**: Optionally specify a preferred save file in appsettings.json
-
-### Save File Structure
-Pathfinder: Kingmaker uses a unique save format:
-- Save files are compressed as `.zks` archives (ZIP format)
-- Contains `player.json` (kingdom data, ~1MB) and `party.json` (character data, ~11MB)
-- Uses JSON `$id` and `$ref` for memory-efficient object referencing
-- Companion data is always stored as references, requiring special handling
-
-## Contributing
-
-To extend this parser:
-
-1. Study your save file structure (extract `.zks` and examine JSON)
-2. Add corresponding models to `Models/`
-3. Create parsers in `Services/`
-4. Update `Program.cs` to call new parsers
-5. Use `BlueprintBuilder` to regenerate the database if needed
-
-### Running Tests
-
-The project includes comprehensive unit tests covering models, services, and integration scenarios:
-
-```bash
-# Run all tests
-dotnet test
-
-# Run with detailed output
-dotnet test --logger "console;verbosity=normal"
-
-# Run specific test class
-dotnet test --filter "FullyQualifiedName~JsonOutputBuilderEnchantmentTests"
-
-# Run with code coverage
-dotnet test --collect:"XPlat Code Coverage"
-```
-
-**Test Coverage**: 37 tests across 4 test suites
-- Model structure tests (JSON output data models)
-- Enchantment parsing tests (validates bug fixes)
-- Text formatting tests (output generation)
-- Integration tests (complete workflows)
-
-See [PathfinderSaveParser.Tests/README.md](PathfinderSaveParser.Tests/README.md) for detailed test documentation.
-
-### Blueprint Database Generation
-The `BlueprintBuilder` utility processes the official game blueprint dump:
-- Input: Any folder starting with `Blueprints*` in solution root (e.g., `Blueprints2.1.4/Blueprints.txt`)
-- Output: `blueprint_database.json` (45,632 filtered entries from 81,296 total)
-- Location: Automatically saves to `PathfinderSaveParser` folder if it exists, otherwise to solution root
-- Filtering: Removes dialog, cutscene, AI, and other non-gameplay entries
-- Normalization: Converts names to human-readable format with proper spacing
+**Stats look too low**
+- Expected. See the note under [Character Builds](#character-builds): the parser reports base values, not the in-game computed ones.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT License. See [LICENSE](LICENSE).
 
-This is an unofficial tool for personal use. Pathfinder: Kingmaker is owned by Owlcat Games and Paizo Inc.
+This is an unofficial fan tool. Pathfinder: Kingmaker is owned by Owlcat Games and Paizo Inc. This project is not affiliated with, endorsed by, or sponsored by either.
 
 ## Acknowledgments
 
 - Owlcat Games for Pathfinder: Kingmaker
-- The Pathfinder community for game knowledge and mechanics
-- [Pathfinder-Kingmaker-Blueprints](https://github.com/jaygumji/ArcemiPathfinderKingmakerTools) repository for providing comprehensive blueprint dumps
+- [ArcemiPathfinderKingmakerTools](https://github.com/jaygumji/ArcemiPathfinderKingmakerTools) for the blueprint dumps
 
 ---
 
-**Note**: This parser is designed for Pathfinder: Kingmaker save files. The structure may differ for Pathfinder: Wrath of the Righteous or other games.
+The save structure is specific to Pathfinder: Kingmaker. Pathfinder: Wrath of the Righteous saves are different and are not supported.

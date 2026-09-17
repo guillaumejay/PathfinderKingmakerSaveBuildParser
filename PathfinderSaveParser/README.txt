@@ -1,9 +1,14 @@
 ================================================================================
-  Pathfinder: Kingmaker Save File Parser
+  Pathfinder: Kingmaker Save File Parser  (version 1.17.1, final release)
 ================================================================================
 
-A tool to extract and analyze character builds, equipment, and kingdom 
-statistics from Pathfinder: Kingmaker save files.
+A tool to extract and analyze character builds, equipment, spellbooks,
+inventory, kingdom statistics and settlements from Pathfinder: Kingmaker
+save files.
+
+Source and documentation:
+  https://github.com/aivanov306/PathfinderKingmakerSaveBuildParser
+
 
 ================================================================================
   HOW TO RUN
@@ -11,9 +16,7 @@ statistics from Pathfinder: Kingmaker save files.
 
 WINDOWS
 -------
-Simply double-click: PathfinderSaveParser.exe
-
-Or from command line:
+Double-click PathfinderSaveParser.exe, or from a command prompt:
     PathfinderSaveParser.exe
 
 LINUX / macOS
@@ -24,23 +27,27 @@ Make the application executable (first time only):
 Then run:
     ./PathfinderSaveParser
 
-Or use the .NET runtime directly:
-    dotnet PathfinderSaveParser.dll
+No .NET installation is required; the release is self-contained.
+
+Optionally pass a folder that contains player.json/party.json or a .zks file:
+    PathfinderSaveParser "C:\Path\To\Folder"
 
 
 ================================================================================
   AUTOMATIC SAVE FILE DETECTION
 ================================================================================
 
-The parser automatically finds your save files in three ways:
+The parser looks for a save in this order:
 
-1. Checks SavedGame/ folder for player.json and party.json
-2. Checks SavedGame/ folder for .zks archives and extracts them
-3. Searches your default Pathfinder save location:
-   
+1. player.json and party.json in the SavedGame/ folder
+2. A .zks archive in the SavedGame/ folder (extracted automatically)
+3. The game's own save directory (PathfinderSaveLocation in appsettings.json):
+
    Windows:  %USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games
    Linux:    ~/.config/unity3d/Owlcat Games/Pathfinder Kingmaker/Saved Games
    macOS:    ~/Library/Application Support/unity3d/Owlcat Games/Pathfinder Kingmaker/Saved Games
+
+   The most recently modified save is used unless DefaultSaveFile names one.
 
 No manual extraction needed - just run the parser!
 
@@ -49,26 +56,32 @@ No manual extraction needed - just run the parser!
   CONFIGURATION (OPTIONAL)
 ================================================================================
 
-Edit appsettings.json to customize behavior:
+Edit appsettings.json (next to the executable) to customize behavior.
 
 FILE LOCATION SETTINGS
 ----------------------
 {
   "PathfinderSaveLocation": "path/to/your/saves",
   "DefaultSaveFile": "Auto_1.zks",
-  "BPPerTurn": null
+  "BPPerTurn": null,
+  "CleanSavedGameFolder": true
 }
 
-- PathfinderSaveLocation: Custom save location (supports environment variables)
+- PathfinderSaveLocation: Game save directory (environment variables allowed)
 - DefaultSaveFile: Specific save to use (e.g., "Auto_1.zks", "Manual_3.zks")
-  * If specified and exists → uses that exact save
-  * If specified but missing → falls back to most recent save
-  * If empty → always uses most recent save
-- BPPerTurn: Build Points per turn override (optional)
+  * If specified and exists  -> uses that exact save
+  * If specified but missing -> falls back to most recent save
+  * If empty                 -> always uses most recent save
+- BPPerTurn: Build Points per turn override
   * Save files only store base BP income (excludes buildings/trade bonuses)
-  * Set to null (default) → shows "Unknown" in output
-  * Set to a number (e.g., 15) → uses that value
-  * Manually specify your actual BP/turn including all modifiers
+  * null (default) -> shows "Unknown" in output
+  * a number       -> shows that value
+- CleanSavedGameFolder:
+  * true  -> previously extracted files in SavedGame/ are deleted on every
+             run so the newest save is always re-extracted. Any .zks archive
+             you placed in SavedGame/ is kept.
+  * false -> whatever is already in SavedGame/ is reused. Use this if you
+             copy player.json and party.json into SavedGame/ by hand.
 
 
 REPORT OPTIONS
@@ -77,30 +90,32 @@ Control what information appears in generated reports:
 
 "ReportOptions": {
   "IncludeStats": true,              // Character ability scores
-  "IncludeSkills": true,             // Character skills (Persuasion, Stealth, etc.)
+  "IncludeSkills": true,             // Character skill ranks
   "IncludeRace": true,               // Character race
-  "IncludeClass": true,              // Classes and archetypes
+  "IncludeClass": true,              // Classes, archetypes and levels
   "IncludeEquipment": true,          // All equipment sections
+  "IncludeSpellcasting": true,       // Spell slots, known spells, domain spells
   "IncludeLevelHistory": true,       // Level-by-level progression
   "IncludeKingdomStats": true,       // Kingdom statistics
   "IncludeKingdomAdvisors": true,    // Kingdom advisor assignments
-  "IncludeInventory": true,          // Personal chest inventory
+  "IncludeInventory": true,          // Personal chest + shared inventory
   "IncludeUnclaimedSettlements": false, // Include unclaimed regions in settlements
-  "IncludeActiveWeaponSet": true,    // All 4 weapon sets with active indicator
+  "IncludeActiveWeaponSet": true,    // Show the active weapon set
+  "IncludeAllWeaponSets": false,     // Show all 4 weapon sets (active one marked)
   "IncludeArmor": true,              // Equipped armor
-  "IncludeAccessories": true,        // Rings, belts, etc.
+  "IncludeAccessories": true,        // Rings, belts, cloaks, etc.
   "ShowEmptySlots": true,            // Display empty equipment slots
   "ShowEnchantments": true,          // Show item enchantments
-  "ShowFeatParameters": true,        // Show weapon types in feats
-  "ShowItemDescriptions": false,     // Show item descriptions (inventory + equipment)
-  "IncludeSpellcasting": true        // Spell slots and available spells
+  "ShowFeatParameters": true,        // Show weapon types / spell schools in feats
+  "ShowItemDescriptions": true       // Show item descriptions (inventory + equipment)
 }
 
 EXAMPLE: Minimal output (just class info):
-  Set IncludeStats, IncludeEquipment, IncludeSpellcasting, IncludeLevelHistory to false
+  Set IncludeStats, IncludeSkills, IncludeEquipment, IncludeSpellcasting,
+  IncludeLevelHistory to false
 
-EXAMPLE: Clean equipment view:
-  Set ShowEmptySlots and ShowEnchantments to false
+EXAMPLE: Compact equipment view:
+  Set ShowEmptySlots, ShowEnchantments and ShowItemDescriptions to false
 
 
 CHARACTER OPTIONS
@@ -111,7 +126,7 @@ Control character display order and visibility:
 "ExcludeCharacters": ["Tartuccio"]
 
 - CharacterDisplayOrder: Characters matching these patterns appear first
-  * Uses case-insensitive partial matching
+  * Case-insensitive; a name that starts with or contains the pattern matches
   * Remaining characters appear after, sorted alphabetically
   * Example: "Smilodon" matches "Animal Companion Unit Smilodon"
 
@@ -124,68 +139,60 @@ Control character display order and visibility:
   MANUAL OPTIONS
 ================================================================================
 
-You can also manually place files in the SavedGame/ folder:
-- Copy .zks save archives directly, or
-- Extract .zks files and copy player.json and party.json
+You can also place files in the SavedGame/ folder yourself:
+- Copy a .zks save archive there (works with CleanSavedGameFolder true or false), or
+- Extract a .zks and copy player.json and party.json there
+  (set CleanSavedGameFolder to false, otherwise they are deleted on start)
 
 
 ================================================================================
   OUTPUT
 ================================================================================
 
-Results are saved to the Output/ folder:
+Results are saved to the Output/ folder and shown in the console.
 
-TEXT FILES (Human-readable reports):
-- kingdom_stats.txt - Kingdom statistics, kingdom days, gold, BP, and advisor assignments
-- inventory.txt - Personal chest and shared party inventory (excludes equipped items)
-- all_characters.txt - Complete character builds with equipment
-- explored_locations.txt - All explored map locations
-- settlements.txt - Kingdom settlements, buildings, and artisan details by region
-- CurrentState.txt - Combined file with all text data from above files
+TEXT FILES (human-readable):
+- kingdom_stats.txt      Kingdom name, alignment, days, gold, BP, unrest,
+                         stats with ranks, advisors
+- inventory.txt          Personal chest and shared party inventory
+                         (equipped items excluded)
+- all_characters.txt     Complete builds for the main character, companions
+                         and animal companions
+- explored_locations.txt All explored map locations
+- settlements.txt        Settlements, buildings and artisans by region
+- CurrentState.txt       All of the above in one file
 
-JSON FILES (Structured data for programmatic access):
-- CurrentState.json - Combined file with all game state data:
-  * Kingdom statistics (including kingdom days since founding), advisors
-  * Personal chest and shared inventory
-  * All characters with full builds
-  * Explored map locations
-  * Kingdom settlements with development levels and artisan details
-- kingdom_stats.json - Kingdom statistics in JSON format (includes kingdom days)
-- inventory.json - Both inventories in JSON format with categorization
-- all_characters.json - All character builds in JSON format
-- explored_locations.json - All explored map locations in JSON format
-- settlements.json - Kingdom settlements with buildings and artisan production by region in JSON format
-
-All text output is also displayed in the console.
+JSON FILES (structured data):
+- kingdom_stats.json, inventory.json, all_characters.json,
+  explored_locations.json, settlements.json
+- CurrentState.json      All of the above in one file
 
 
 ================================================================================
   FEATURES
 ================================================================================
 
-✓ Character builds (race, classes, abilities)
-✓ Character skills (all 11 skills with modifiers)
-✓ Level-by-level feat and feature progression
-✓ Equipment with enchantments (all 4 weapon sets, armor, accessories)
-✓ Equipment slot types displayed ([Ring], [Wrist], [Head], [Neck], [Belt], [Note])
-✓ Item descriptions (771 available, controlled via ShowItemDescriptions setting)
-✓ Active weapon set indicator (shows which set is currently equipped)
-✓ Quick slots (potions, scrolls, wands, rods)
-✓ Spellcasting information (spell slots per day and known spells)
-✓ Kingdom statistics (all 10 stats with ranks, kingdom days since founding)
-✓ Kingdom advisors (shows assignments and availability)
-✓ Gold tracking (displays current party gold)
-✓ Inventory listing (personal chest + shared party inventory)
-✓ Explored locations (244 location names extracted from blueprint files)
-✓ Kingdom settlements (built buildings by region with artisan details)
-✓ Artisan tracking (building unlock status, tiers, production timeline, item types)
-✓ Character ordering (customize output order)
-✓ Character exclusion (hide specific characters)
-✓ Support for main character + all companions
-✓ Automatic blueprint name resolution (47,022+ entries)
-  - 2,362 item names, 3,720 spell/ability names, 212 enchantments, 244 locations
-  - 2,406 equipment types, 4,134 blueprint types, 771 descriptions
-✓ JSON export (structured data output for all game state)
+- Character builds: race, alignment, classes/archetypes, abilities, skills
+- Level-by-level feat and feature progression with parameters
+- Equipment with enchantments: active weapon set (or all 4), armor, accessories
+- Equipment slot types ([Fauchard], [Fullplate], [Ring], [Belt], [Note], ...)
+- Quick slots (potions, scrolls, wands, rods)
+- Item descriptions (771 available, ShowItemDescriptions)
+- Spellcasting: caster level, spell slots per day incl. domain slots,
+  known spells and domain spells by level
+- Kingdom statistics: all 10 stats with ranks, days since founding, gold, BP
+- Kingdom advisors: assignments, vacant and locked positions
+- Inventory: personal chest + shared party inventory, categorized
+- Explored locations and kingdom settlements with buildings and artisans
+- Character ordering and exclusion
+- Blueprint name resolution: 47,022 names, 2,406 equipment types,
+  4,134 blueprint types, 771 descriptions (game version 2.1.4)
+- Text and JSON export of everything
+
+NOTE ON STATS AND SKILLS
+Save files store base values only. Attributes are shown as base + level-up
+points and skills as allocated ranks, without racial, size, class, item or
+buff modifiers. The in-game character sheet will show higher numbers.
 
 
 ================================================================================
@@ -194,21 +201,23 @@ All text output is also displayed in the console.
 
 Save files not found:
 - Check PathfinderSaveLocation in appsettings.json matches your game location
-- Ensure you have read permissions for the save folder
+- Or copy a .zks file into the SavedGame/ folder
 - Check console output for detailed error messages
 
-Unknown blueprint names:
+Unknown blueprint names (Blueprint_<guid>):
 - Database includes blueprints from game version 2.1.4
-- Regenerate blueprint database if using a different game version
+- Regenerate the blueprint database if using a different game version
+  (see the repository README)
 
-For more information, see the main README.md in the repository.
+Mercenaries (custom hired characters) have not been tested.
 
 
 ================================================================================
   LICENSE & CREDITS
 ================================================================================
 
-MIT License - Free for personal use
+MIT License - free for personal use.
 Pathfinder: Kingmaker is owned by Owlcat Games and Paizo Inc.
+Blueprint dumps courtesy of https://github.com/jaygumji/ArcemiPathfinderKingmakerTools
 
-This is an unofficial fan tool.
+This is an unofficial fan tool, not affiliated with Owlcat Games or Paizo Inc.

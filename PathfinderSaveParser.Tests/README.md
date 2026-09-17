@@ -1,160 +1,80 @@
 # PathfinderSaveParser.Tests
 
-Unit tests for the Pathfinder: Kingmaker Save Build Parser project.
+Unit and integration tests for the Pathfinder: Kingmaker Save File Parser.
 
-## Test Structure
-
-### Models Tests (`Models/JsonOutputModelsTests.cs`)
-Tests for the JSON output data models:
-- `InventoryItemJson` - inventory item initialization and property validation
-- `WeaponSetJson` - weapon set structure
-- `EquipmentJson` - equipment with multiple weapon sets
-- `CharacterJson` - character data initialization
-- `KingdomStatsJson` - kingdom statistics (includes kingdom days since founding)
-- `InventoryCollectionJson` - inventory categorization
-- `CurrentStateJson` - complete game state structure
-
-### Services Tests
-
-#### `Services/JsonOutputBuilderEnchantmentTests.cs`
-Tests for enchantment parsing (fixes for the inventory bug):
-- **Null enchantments handling** - prevents exceptions when enchantments are null
-- **Empty JArray handling** - handles empty enchantment arrays
-- **JArray with enchantments** - properly parses enchantment lists
-- **Nested structure handling** - handles m_Enchantments nested within m_Enchantments
-- **JValue handling** - gracefully handles JValue types (the original bug scenario)
-- **Negative slot index validation** - skips items with invalid slot indices
-- **Item count handling** - properly reads item counts with defaults
-- **Shared inventory m_Facts parsing** - validates enchantments from party.json using m_Enchantments.m_Facts[] structure
-- **Shared inventory null handling** - handles null enchantments in shared inventory
-- **Shared inventory empty facts** - handles empty m_Facts arrays
-- **Shared inventory JValue skip** - correctly skips non-object enchantment values (potions, etc.)
-- **Blueprint field extraction** - uses "Blueprint" (not "m_Blueprint") from m_Facts entries
-
-These tests specifically validate the fixes made for:
-1. The bug where 8 items (Acid Flask, Alchemists Fire, wands, accessories) were being silently skipped due to enchantment parsing exceptions
-2. The shared inventory (party.json) enchantment parsing that uses m_Enchantments.m_Facts[] structure instead of direct arrays
-
-#### `Services/TextFileGeneratorTests.cs`
-Tests for text output formatting:
-- **Equipment slot formatting** - handles null slots, names, types, and enchantments
-- **Weapon set formatting** - displays all 4 weapon sets with active indicator
-- **Active set indication** - marks active weapon set correctly
-- **Multiple weapon sets** - handles all 4 possible sets
-- **Both hands populated** - formats main hand and off hand
-- **Empty off-hand** - handles two-handed weapons
-- **Inventory item formatting** - handles enchantments and item counts
-
-#### `Services/BlueprintLookupTests.cs`
-Tests for blueprint ID to name resolution:
-- **Unknown blueprints** - returns generic name when blueprint not found
-- **Null/empty input handling** - returns "Unknown" for null or empty inputs
-- **Equipment type lookup** - returns null for unknown equipment types
-- **Service initialization** - validates constructor loads database properly
-- **Performance optimization** - uses xUnit class fixture to share single database instance across all 6 tests (loads once instead of 6 times)
-
-### Integration Tests (`Integration/CompleteWorkflowTests.cs`)
-Comprehensive workflow tests that validate complete scenarios:
-
-#### `CharacterWithMultipleWeaponSets_ShouldTrackActiveSet`
-Validates the weapon set feature using Ekun as an example:
-- Multiple weapon sets (Devourer Of Metal, Composite Longbow Frost)
-- Active weapon set tracking
-- Weapon set switching functionality
-
-#### `InventoryWithMixedItems_ShouldCategorizeProperly`
-Tests the inventory bug fix scenario:
-- Mixed inventory items across all categories
-- Proper item counting (e.g., Acid Flask x17, Alchemists Fire x15)
-- Category totals (weapons, armor, accessories, usables, other)
-
-#### `CompleteCharacterData_ShouldHaveAllRequiredFields`
-Validates complete character data structure:
-- All character fields (name, race, classes, attributes, skills)
-- Equipment structure with weapon sets
-- Level progression and spellbooks
-
-#### `KingdomState_ShouldTrackAllStats`
-Tests complete kingdom state:
-- Kingdom stats (military, economy, etc.)
-- Advisor assignments
-- Resources (gold, build points)
-
-#### `CurrentStateJson_ShouldContainCompleteGameState`
-Validates the complete game state export:
-- Kingdom data
-- Multiple characters
-- Settlements
-- Explored locations
-- Shared inventory
-
-#### `WeaponSetSwitching_ShouldUpdateActiveIndex`
-Tests weapon set switching logic:
-- Switching between 4 weapon sets
-- Active index updates
-- Weapon availability across sets
-
-#### `SharedInventory_WithEnchantedWeapon_ShouldParseEnchantments`
-Tests the Gift Of Death enchantment parsing:
-- Validates enchanted weapons from party.json (shared inventory)
-- Confirms all 3 enchantments are parsed (Enhancement 2, Unholy, Against Helpless Plus 2)
-- Ensures proper structure for m_Enchantments.m_Facts[] parsing
-
-#### `PersonalChest_AndSharedInventory_BothSupportEnchantments`
-Validates enchantment support across both inventory types:
-- Personal chest items with enchantments
-- Shared inventory items with enchantments
-- Ensures consistent behavior between both sources
+**102 tests** in 7 files (xUnit 2.5.3, Moq 4.20.72, Newtonsoft.Json). All pass on the final release (1.17.1).
 
 ## Running Tests
 
-Run all tests:
 ```bash
+# Run all tests
 dotnet test
-```
 
-Run with detailed output:
-```bash
+# Run with detailed output
 dotnet test --logger "console;verbosity=normal"
-```
 
-Run specific test class:
-```bash
+# Run one test class
 dotnet test --filter "FullyQualifiedName~JsonOutputBuilderEnchantmentTests"
-```
 
-Run tests with coverage:
-```bash
+# Run with code coverage
 dotnet test --collect:"XPlat Code Coverage"
 ```
 
-## Test Coverage
+## Test Structure
 
-Current test count: **44 tests**
+### Models (`Models/JsonOutputModelsTests.cs`)
+Initialization and property validation of the JSON output models:
+`InventoryItemJson`, `WeaponSetJson`, `EquipmentJson`, `CharacterJson`, `KingdomStatsJson` (including kingdom days), `InventoryCollectionJson`, `CurrentStateJson`.
 
-### Coverage Areas:
-- ✅ Data Models (JSON output structures)
-- ✅ Enchantment Parsing (bug fix validation)
-- ✅ Text File Generation (formatting)
-- ✅ Blueprint Lookup Service
-- ✅ Weapon Set Feature (all 4 sets with active indicator)
-- ✅ Inventory Categorization
-- ✅ Complete Workflow Integration
-- ✅ Shared Inventory Enchantments (party.json m_Facts structure)
+### Services
 
-### Bug Regression Tests:
-- **Inventory Parsing Bug**: Tests validate that items with various enchantment formats (null, JValue, JArray, nested) are properly parsed without exceptions
-- **Weapon Set Display**: Tests confirm all 4 weapon sets are displayed with correct active indicator
-- **Shared Inventory Enchantments**: Tests ensure party.json items with m_Enchantments.m_Facts[] structure are parsed correctly (Gift Of Death case)
+#### `Services/BlueprintLookupTests.cs`
+Blueprint GUID to name resolution:
+- Unknown blueprints return a generic `Blueprint_<guid>` name
+- Null/empty input returns `Unknown`
+- Unknown equipment types return null
+- Constructor loads the database
+- Uses an xUnit class fixture so the 3.7 MB database is loaded once for the whole class
 
-## Dependencies
+#### `Services/CharacterParserTests.cs`
+`EnhancedCharacterParser.FormatCharacter`:
+- Includes the SPELLCASTING section when formatted spellcasting text is present
+- Omits the section when spellcasting is null or empty
+- `CharacterJson` exposes `FormattedSpellcasting`
 
-- xUnit - testing framework
-- Moq - mocking library (for future use)
-- Newtonsoft.Json - JSON parsing (used in enchantment tests)
+#### `Services/ItemCategorizationTests.cs`
+`ItemCategorizationService` (theory-driven):
+- Category from blueprint type (`BlueprintItemWeapon` → Weapons, …)
+- Category from save-file `$type`, case-insensitive, with null/empty/unknown handling
+- Name-based fallbacks for weapons, armor, accessories (word-boundary matching) and usables
+- Equipment-type checks for weapons and armor
+
+#### `Services/JsonOutputBuilderEnchantmentTests.cs`
+Enchantment parsing edge cases that once made items disappear from the inventory:
+- `null` enchantments, empty `JArray`, populated `JArray`, nested `m_Enchantments`
+- `JValue` enchantments (the original bug) are skipped without exceptions
+- Negative slot indices are skipped; item counts default correctly
+- Shared party inventory: `m_Enchantments.m_Facts[]` parsing, null and empty facts, `JValue` entries, `Blueprint` (not `m_Blueprint`) field
+
+#### `Services/TextFileGeneratorTests.cs`
+Text formatting:
+- Equipment slots with null, name, type and enchantments
+- Weapon sets: all four sets, active-set indicator, both hands, empty off-hand
+- Inventory items with enchantments and stack counts
+
+### Integration (`Integration/CompleteWorkflowTests.cs`)
+End-to-end scenarios built from real save data:
+- `CharacterWithMultipleWeaponSets_ShouldTrackActiveSet` (Ekun's weapon sets)
+- `InventoryWithMixedItems_ShouldCategorizeProperly` (Acid Flask x17, Alchemist's Fire x15 …)
+- `CompleteCharacterData_ShouldHaveAllRequiredFields`
+- `KingdomState_ShouldTrackAllStats`
+- `CurrentStateJson_ShouldContainCompleteGameState`
+- `WeaponSetSwitching_ShouldUpdateActiveIndex`
+- `SharedInventory_WithEnchantedWeapon_ShouldParseEnchantments` (Gift of Death: Enhancement 2, Unholy, Against Helpless +2)
+- `PersonalChest_AndSharedInventory_BothSupportEnchantments`
 
 ## Notes
 
-- Tests use the actual `BlueprintLookupService` which loads the full blueprint database (47,009 blueprints)
-- Enchantment tests specifically target the JSON parsing edge cases discovered during the inventory bug investigation
-- Integration tests use real-world scenarios (Ekun's equipment, inventory bug items) for validation
+- `BlueprintLookupTests` use the real `blueprint_database.json` (47,022 names), copied to the test output by the project reference.
+- The enchantment tests document the three shapes enchantments take in save files: `null`, a `JValue` string, or a `JArray` of objects (shared inventory wraps them in `m_Enchantments.m_Facts[]`).
+- Moq is referenced but the current tests do not need mocks; parsers are exercised with hand-built `JObject` inputs.

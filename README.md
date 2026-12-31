@@ -66,8 +66,10 @@ The export combines the journal, roster, character builds and spell availability
 settlements and construction, inventory, and map data. Kingdom day numbers are relative to the kingdom calendar.
 Planned events use `scheduledForDay`. Former companions use `roster: "former"`, and an unreadable character build
 is marked with `buildIncomplete: true` while the rest of the report is exported.
-The `unknowns` field identifies data that the exporter cannot verify, including card deadlines, task completion
-dates, and final combat stats. Names come from the bundled blueprint lookup, with IDs retained when a name cannot be resolved.
+Kingdom cards are marked as `scheduled`, `pending`, or `inProgress`. Scheduled appearance dates and task start
+dates are separate from acceptance deadlines and completion dates. The game calculates those deadlines from its
+calendar, event definitions and modifiers. They remain in `unknowns`, along with final combat stats.
+Names come from the bundled blueprint lookup, with IDs retained when a name cannot be resolved.
 
 ### Option A: Prebuilt release (no .NET required)
 

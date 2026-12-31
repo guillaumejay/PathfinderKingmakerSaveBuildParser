@@ -172,16 +172,24 @@ public sealed class AiExport
                 .Concat(eventTasks.Select(group => group.Key).OfType<JObject>())
                 .DistinctBy(entry => Text(entry["$id"]) ?? entry.ToString(Formatting.None))
                 .Where(entry => Flag(entry["IsFinished"]) != true)
-                .Select(entry => new
+                .Select(entry =>
                 {
-                    name = Name(entry["EventBlueprint"]),
-                    type = BlueprintType(entry["EventBlueprint"]),
-                    appearedOnDay = Flag(entry["m_IsPlanned"]) != true ? Number(entry["m_StartedOn"]) : null,
-                    scheduledForDay = Flag(entry["m_IsPlanned"]) == true ? Number(entry["m_StartedOn"]) : null,
-                    planned = Flag(entry["m_IsPlanned"]),
-                    region = Name(Object(entry["Region"], _player)?["Blueprint"]),
-                    difficultyModifier = Number(entry["DCModifier"]),
-                    tasks = eventTasks[entry].Select(Task)
+                    var planned = Flag(entry["m_IsPlanned"]);
+                    var day = Number(entry["m_StartedOn"]);
+                    var matchingTasks = eventTasks[entry];
+                    return new
+                    {
+                        name = Name(entry["EventBlueprint"]),
+                        type = BlueprintType(entry["EventBlueprint"]),
+                        status = planned == true ? "scheduled" :
+                            matchingTasks.Any(task => Flag(task["IsStarted"]) == true) ? "inProgress" : "pending",
+                        appearedOnDay = planned != true ? day : null,
+                        scheduledForDay = planned == true ? day : null,
+                        planned,
+                        region = Name(Object(entry["Region"], _player)?["Blueprint"]),
+                        difficultyModifier = Number(entry["DCModifier"]),
+                        tasks = matchingTasks.Select(Task)
+                    };
                 }),
             otherTasks = eventTasks[null].Select(Task),
             history = Items(kingdom["EventHistory"], _player).Select(entry => new

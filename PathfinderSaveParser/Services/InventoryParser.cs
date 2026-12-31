@@ -25,12 +25,12 @@ public class InventoryParser
     /// Parses both inventories and returns structured data.
     /// This is the single source of truth for inventory parsing.
     /// </summary>
-    public InventoryJson ParseData(ItemCollection? personalChest, JToken? partyJson)
+    public InventoryJson ParseData(ItemCollection? personalChest, JToken? partyJson, RefResolver? resolver = null)
     {
         return new InventoryJson
         {
             PersonalChest = BuildInventoryCollectionJson(ParseItemsFromCollection(personalChest)),
-            SharedInventory = BuildInventoryCollectionJson(ParseItemsFromParty(partyJson))
+            SharedInventory = BuildInventoryCollectionJson(ParseItemsFromParty(partyJson, resolver))
         };
     }
 
@@ -38,9 +38,9 @@ public class InventoryParser
     /// Parses both inventories and returns formatted text report.
     /// Uses ParseData() internally to avoid duplication.
     /// </summary>
-    public string ParseBothInventories(ItemCollection? personalChest, JToken? partyJson)
+    public string ParseBothInventories(ItemCollection? personalChest, JToken? partyJson, RefResolver? resolver = null)
     {
-        var data = ParseData(personalChest, partyJson);
+        var data = ParseData(personalChest, partyJson, resolver);
         return FormatInventory(data);
     }
 
@@ -125,10 +125,11 @@ public class InventoryParser
         return items;
     }
 
-    private List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> ParseItemsFromParty(JToken? partyJson)
+    private List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> ParseItemsFromParty(JToken? partyJson, RefResolver? resolver)
     {
         var items = new List<(string blueprint, int count, List<string>? enchantments, string? jsonType)>();
         if (partyJson == null) return items;
+        resolver ??= new RefResolver(partyJson);
 
         int failedItems = 0;
         int sharedItems = 0;
@@ -139,19 +140,19 @@ public class InventoryParser
             var entityData = partyJson["m_EntityData"];
             if (entityData == null || !entityData.Any()) return items;
 
-            var firstEntity = entityData.First;
-            var descriptor = firstEntity?["Descriptor"];
-            var inventory = descriptor?["m_Inventory"];
-            var itemsArray = inventory?["m_Items"];
+            var firstEntity = resolver.Resolve(entityData.First);
+            var descriptor = resolver.Resolve(firstEntity?["Descriptor"]);
+            var inventory = resolver.Resolve(descriptor?["m_Inventory"]);
+            var itemsArray = resolver.Resolve(inventory?["m_Items"]);
 
             if (itemsArray == null || !itemsArray.Any()) return items;
 
             totalItems = itemsArray.Count();
-            foreach (var item in itemsArray)
+            foreach (var entry in itemsArray)
             {
                 try
                 {
-                    if (item == null || item.Type == JTokenType.Null) continue;
+                    if (resolver.Resolve(entry) is not JObject item) continue;
 
                     var slotIndex = item["m_InventorySlotIndex"]?.Value<int>();
                     if (slotIndex == null || slotIndex < 0) continue;
@@ -167,16 +168,16 @@ public class InventoryParser
                         var enchantments = new List<string>();
                         try
                         {
-                            var enchantsToken = item["m_Enchantments"];
+                            var enchantsToken = resolver.Resolve(item["m_Enchantments"]);
                             if (enchantsToken != null && enchantsToken.Type == JTokenType.Object)
                             {
-                                var factsArray = enchantsToken["m_Facts"];
+                                var factsArray = resolver.Resolve(enchantsToken["m_Facts"]);
                                 
                                 if (factsArray != null && factsArray is JArray arr && arr.Any())
                                 {
                                     foreach (var fact in arr)
                                     {
-                                        var enchantBlueprint = fact?["Blueprint"]?.Value<string>();
+                                        var enchantBlueprint = resolver.Resolve(fact)?["Blueprint"]?.Value<string>();
                                         if (!string.IsNullOrEmpty(enchantBlueprint))
                                         {
                                             var enchantName = _blueprintLookup.GetName(enchantBlueprint);

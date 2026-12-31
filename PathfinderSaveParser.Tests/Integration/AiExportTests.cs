@@ -40,6 +40,7 @@ public class AiExportTests
         Assert.Equal("test.zks", report.SelectToken("save.file")?.Value<string>());
         Assert.Equal("Started", report.SelectToken("quests[0].status")?.Value<string>());
         Assert.Single((JArray)report.SelectToken("kingdom.events")!);
+        Assert.Equal("inProgress", report.SelectToken("kingdom.events[0].status")?.Value<string>());
         Assert.Equal("Regent", report.SelectToken("kingdom.events[0].tasks[0].advisorPosition")?.Value<string>());
         Assert.Equal(29, report.SelectToken("kingdom.events[0].tasks[0].startedOnDay")?.Value<int>());
         Assert.Equal(36, report.SelectToken("kingdom.settlements[0].buildings[0].finishOnDay")?.Value<int>());
@@ -69,7 +70,30 @@ public class AiExportTests
         var card = report.SelectToken("kingdom.events[0]")!;
 
         Assert.Equal(day, card[expected]?.Value<int>());
+        Assert.Equal(planned ? "scheduled" : "pending", card["status"]?.Value<string>());
         Assert.Null(card[omitted]);
+    }
+
+    [Fact]
+    public async Task ResolvesSharedInventoryAndCountsOnlyUnequippedItems()
+    {
+        var report = await ExportAsync("{}", """
+            {
+              "m_EntityData":[{"$ref":"hero"}],
+              "units":[{"$id":"hero","Descriptor":{"$ref":"descriptor"}}],
+              "descriptors":[{"$id":"descriptor","m_Inventory":{"$ref":"inventory"}}],
+              "inventories":[{"$id":"inventory","m_Items":[{"$ref":"stack"},{"$ref":"equipped"}]}],
+              "items":[
+                {"$id":"stack","$type":"Kingmaker.Items.ItemEntityUsable, Assembly-CSharp",
+                 "m_InventorySlotIndex":0,"m_Blueprint":"usable001","m_Count":3},
+                {"$id":"equipped","m_InventorySlotIndex":-1,"m_Blueprint":"weapon001","m_Count":1}
+              ]
+            }
+            """);
+
+        Assert.Equal(3, report.SelectToken("inventory.sharedInventory.totalItems")?.Value<int>());
+        Assert.Equal(1, report.SelectToken("inventory.sharedInventory.uniqueItems")?.Value<int>());
+        Assert.Equal(3, report.SelectToken("inventory.sharedInventory.usables[0].count")?.Value<int>());
     }
 
     [Fact]

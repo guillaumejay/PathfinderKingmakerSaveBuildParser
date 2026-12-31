@@ -285,7 +285,7 @@ class Program
             // Parse Inventory (Personal Chest + Shared Party Inventory)
             if (reportOptions.IncludeInventory)
             {
-                var inventoryReport = inventoryParser.ParseBothInventories(playerSave.SharedStash, partyJson);
+                var inventoryReport = inventoryParser.ParseBothInventories(playerSave.SharedStash, partyJson, partyResolver);
                 var inventoryOutputPath = Path.Combine(outputDir, "inventory.txt");
                 await File.WriteAllTextAsync(inventoryOutputPath, inventoryReport);
                 Console.WriteLine(inventoryReport);

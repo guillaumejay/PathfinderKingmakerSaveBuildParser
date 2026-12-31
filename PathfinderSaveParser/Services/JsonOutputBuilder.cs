@@ -86,7 +86,7 @@ public class JsonOutputBuilder
     public InventoryJson BuildInventoryJson(ItemCollection? personalChest, JToken? partyJson)
     {
         // Delegate to InventoryParser (single source of truth for inventory parsing)
-        return _inventoryParser.ParseData(personalChest, partyJson);
+        return _inventoryParser.ParseData(personalChest, partyJson, _resolver);
     }
 
     private bool IsPositionAvailable(string? positionType, Kingdom kingdom)

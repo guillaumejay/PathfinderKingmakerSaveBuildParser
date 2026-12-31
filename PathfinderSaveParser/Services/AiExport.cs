@@ -1,0 +1,323 @@
+using System.IO.Compression;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
+using PathfinderSaveParser.Models;
+
+namespace PathfinderSaveParser.Services;
+
+public sealed class AiExport
+{
+    private readonly JObject player;
+    private readonly JObject party;
+    private readonly BlueprintLookupService names;
+    private readonly RefResolver _player;
+    private readonly RefResolver _party;
+
+    private AiExport(JObject player, JObject party, BlueprintLookupService names)
+    {
+        this.player = player;
+        this.party = party;
+        this.names = names;
+        _player = new RefResolver(player);
+        _party = new RefResolver(party);
+    }
+
+    public static async Task<string> WriteAsync(string savePath, string outputDirectory)
+    {
+        using var archive = ZipFile.OpenRead(savePath);
+        var export = new AiExport(Read(archive, "player.json"), Read(archive, "party.json"), new BlueprintLookupService());
+        var header = archive.GetEntry("header.json") == null ? null : Read(archive, "header.json");
+        var report = export.Build(Path.GetFileName(savePath), header);
+        var json = JsonConvert.SerializeObject(report, Formatting.None, new JsonSerializerSettings
+        {
+            NullValueHandling = NullValueHandling.Ignore,
+            ContractResolver = new CamelCasePropertyNamesContractResolver()
+        });
+
+        Directory.CreateDirectory(outputDirectory);
+        var destination = Path.Combine(outputDirectory, "Kingmaker-IA.json");
+        var temporary = Path.Combine(outputDirectory, $".{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(temporary, json);
+            File.Move(temporary, destination, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+        return destination;
+    }
+
+    private static JObject Read(ZipArchive archive, string name)
+    {
+        var entry = archive.GetEntry(name) ?? throw new InvalidDataException($"Missing {name} in the save.");
+        using var stream = entry.Open();
+        using var reader = new StreamReader(stream);
+        using var json = new JsonTextReader(reader) { DateParseHandling = DateParseHandling.None };
+        return JObject.Load(json);
+    }
+
+    private object Build(string file, JObject? header)
+    {
+        var save = player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
+        var options = new ReportOptions { IncludeAllWeaponSets = true, ShowEmptySlots = false };
+        var mainCharacter = Text(Object(player["m_MainCharacter"])?["m_UniqueId"]);
+        var builder = new JsonOutputBuilder(names, _party, options, mainCharacter);
+        var characterParser = new EnhancedCharacterParser(names, _party, options, mainCharacter);
+        var kingdom = Object(player["Kingdom"], _player);
+        var map = Object(player["m_GlobalMap"], _player);
+        var position = Object(map?["PartyPosition"], _player);
+        var difficulty = Object(player["Difficulty"], _player);
+        var settings = Items(Object(player["UISettings"], _player)?["SettingsList"], _player);
+        var active = MemberIds("PartyCharacters");
+        var remote = MemberIds("RemoteCompanions");
+        var detached = MemberIds("DetachedPartyCharacters");
+        var units = Items(party["m_EntityData"], _party)
+            .Where(unit => Text(unit["UniqueId"]) != null)
+            .ToLookup(unit => Text(unit["UniqueId"])!);
+
+        var characters = units.Select(group => group.First()).Select(unit =>
+            Character(unit, characterParser, active, remote, detached)).OfType<object>().ToArray();
+        var characterIds = units.Select(group => group.Key).ToHashSet();
+
+        return new
+        {
+            version = 1,
+            save = new
+            {
+                file,
+                label = Text(header?["Name"]),
+                area = Text(header?["AreaNameOverride"]) ?? Name(player["CurrentArea"]),
+                elapsedGameTime = Text(player["GameTime"]),
+                chapter = Text(player["Chapter"]),
+                difficulty = new
+                {
+                    preset = Name(difficulty?["Blueprint"]),
+                    settings = settings
+                        .Where(entry => DifficultySettings.Contains(Text(entry["Key"])) && Text(entry["Value"]) != null)
+                        .Select(entry => new { key = Text(entry["Key"]), value = Text(entry["Value"]) })
+                }
+            },
+            quests = Items(Object(player["m_QuestBook"], _player)?["PersistentQuests"], _player).Select(quest => new
+            {
+                name = Name(quest["Blueprint"]),
+                status = Text(quest["m_State"]),
+                objectives = Items(quest["PersistentObjectives"], _player)
+                    .Where(objective => Flag(objective["m_IsVisible"]) == true)
+                    .OrderBy(objective => Number(objective["Order"]))
+                    .Select(objective => new
+                    {
+                        name = Name(objective["Blueprint"]),
+                        status = Text(objective["m_State"]),
+                        startedAtGameTime = Text(objective["m_ObjectiveStartTime"])
+                    })
+            }),
+            kingdom = kingdom == null ? null : BuildKingdom(kingdom, save, builder),
+            activeParty = active,
+            unresolvedPartyMembers = active.Concat(remote).Concat(detached).Distinct().Where(id => !characterIds.Contains(id)),
+            characters,
+            inventory = builder.BuildInventoryJson(save.SharedStash, party),
+            map = new
+            {
+                lastLocation = MapLocation(map, map?["LastLocation"]),
+                location = MapLocation(map, position?["Location"]),
+                edge = Text(position?["Edge"]),
+                edgePosition = Text(position?["Edge"]) == null ? null : position?["EdgePosition"]?.Value<double?>(),
+                explored = builder.BuildExploredLocationsJson(save.GlobalMap)
+            },
+            unknowns = kingdom == null
+                ? new[] { "finalCombatStats", "localizedNames" }
+                : new[] { "eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn", "finalCombatStats", "localizedNames" }
+        };
+    }
+
+    private object BuildKingdom(JObject kingdom, PlayerSaveFile save, JsonOutputBuilder builder)
+    {
+        var leaders = Items(kingdom["Leaders"], _player).ToArray();
+        var assigned = leaders.Select(leader => (Leader: leader, Task: Object(leader["AssignedTask"], _player)))
+            .Where(entry => entry.Task != null).ToArray();
+        var tasks = Items(kingdom["ActiveTasks"], _player).Concat(assigned.Select(entry => entry.Task!))
+            .DistinctBy(task => Text(task["$id"]) ?? task.ToString(Formatting.None)).ToArray();
+        var eventTasks = tasks.ToLookup(task => Object(task["Event"], _player));
+        var summaries = builder.BuildSettlementsJson(save.Kingdom).ToLookup(settlement => settlement.RegionName);
+
+        object Task(JObject task)
+        {
+            var leader = Object(task["AssignedLeader"], _player);
+            var position = Text(leader?["Type"]) ?? Text(assigned.FirstOrDefault(entry => entry.Task == task).Leader?["Type"]);
+            return new
+            {
+                type = Text(task["$type"])?.Split(',')[0].Split('.').Last(),
+                advisorPosition = position,
+                started = Flag(task["IsStarted"]),
+                startedOnDay = Flag(task["IsStarted"]) == true ? Number(task["StartedOn"]) : null,
+                region = Name(Object(task["Region"], _player)?["Blueprint"]),
+                consumableBonus = Number(task["UseConsumableBonus"])
+            };
+        }
+
+        return new
+        {
+            stats = builder.BuildKingdomJson(save.Kingdom, save.Money, save.GameTime, null),
+            turn = Number(kingdom["CurrentTurn"]),
+            events = Items(kingdom["ActiveEvents"], _player)
+                .Concat(eventTasks.Select(group => group.Key).OfType<JObject>())
+                .DistinctBy(entry => Text(entry["$id"]) ?? entry.ToString(Formatting.None))
+                .Where(entry => Flag(entry["IsFinished"]) != true)
+                .Select(entry => new
+                {
+                    name = Name(entry["EventBlueprint"]),
+                    type = BlueprintType(entry["EventBlueprint"]),
+                    appearedOnDay = Number(entry["m_StartedOn"]),
+                    planned = Flag(entry["m_IsPlanned"]),
+                    region = Name(Object(entry["Region"], _player)?["Blueprint"]),
+                    difficultyModifier = Number(entry["DCModifier"]),
+                    tasks = eventTasks[entry].Select(Task)
+                }),
+            otherTasks = eventTasks[null].Select(Task),
+            history = Items(kingdom["EventHistory"], _player).Select(entry => new
+            {
+                name = Name(entry["Event"]),
+                type = Text(entry["Type"]),
+                triggeredOnDay = Number(entry["TriggeredOn"]),
+                daysToResolve = Number(entry["SolvedInDays"]),
+                advisorPosition = Text(entry["SolverLeader"]),
+                ignored = Flag(entry["WasIgnored"]),
+                difficulty = Number(entry["DC"]),
+                roll = Number(entry["Roll"]),
+                margin = Number(entry["Margin"]),
+                changes = Object(entry["TotalChanges"], _player)?["m_Changes"],
+                buildPointsChange = Number(Object(entry["TotalChanges"], _player)?["BPOneTime"])
+            }),
+            settlements = Items(kingdom["Regions"], _player)
+                .Where(region => Flag(region["IsClaimed"]) == true)
+                .Select(region =>
+                {
+                    var settlement = Object(region["Settlement"], _player);
+                    var regionName = Name(region["Blueprint"]);
+                    return new
+                    {
+                        region = regionName,
+                        claimed = true,
+                        name = Text(settlement?["Name"]),
+                        capital = Text(region["Blueprint"]) == "caacbcf9f6d6561459f526e584ded703",
+                        level = Text(settlement?["Level"]),
+                        freeSlots = Number(settlement?["m_SlotsLeft"]),
+                        buildings = Items(Object(settlement?["m_Buildings"], _player)?["m_Facts"], _player)
+                            .Select(building => new
+                            {
+                                name = Name(building["Blueprint"]),
+                                finished = Flag(building["IsFinished"]),
+                                finishOnDay = Number(building["FinishedOn"]),
+                                disabled = Flag(building["IsDisabled"])
+                            }),
+                        artisans = summaries[regionName].FirstOrDefault()?.Artisans
+                    };
+                })
+        };
+    }
+
+    private object? Character(JObject unit, EnhancedCharacterParser parser, string[] active, string[] remote, string[] detached)
+    {
+        var descriptor = Object(unit["Descriptor"], _party);
+        var progression = Object(descriptor?["Progression"], _party);
+        var id = Text(unit["UniqueId"])!;
+        if (progression == null && !active.Contains(id) && !remote.Contains(id) && !detached.Contains(id))
+            return null;
+
+        var build = parser.ParseData(unit);
+        if (build != null)
+        {
+            build.FormattedSpellcasting = null;
+            if (build.Equipment?.WeaponSets?.Count > 0)
+            {
+                build.Equipment.MainHand = null;
+                build.Equipment.OffHand = null;
+            }
+        }
+
+        return new
+        {
+            id,
+            name = build == null ? Text(descriptor?["CustomName"]) ?? Name(descriptor?["Blueprint"]) : null,
+            roster = active.Contains(id) ? "active" : detached.Contains(id) ? "detached" : remote.Contains(id) ? "reserve" : null,
+            build,
+            experience = Number(progression?["Experience"]),
+            damage = Number(descriptor?["m_Damage"]),
+            lifeState = Text(Object(descriptor?["State"], _party)?["LifeState"]),
+            buffs = Items(Object(descriptor?["Buffs"], _party)?["m_Facts"], _party)
+                .Select(buff => new { name = Name(buff["Blueprint"]), endsAtGameTime = Text(buff["m_EndTime"]) }),
+            resources = Items(Object(descriptor?["Resources"], _party)?["PersistantResources"], _party)
+                .Select(resource => new
+                {
+                    name = Name(resource["Blueprint"] ?? resource["m_Blueprint"] ?? resource["Resource"]),
+                    remaining = Number(resource["Amount"] ?? resource["m_Amount"])
+                }),
+            spellAvailability = Items(descriptor?["m_Spellbooks"], _party)
+                .Select(book => Object(book["Value"], _party)).OfType<JObject>()
+                .Select(book => new
+                {
+                    spellbook = Name(book["Blueprint"]),
+                    prepared = (book["m_MemorizedSpells"] as JArray ?? new JArray())
+                        .SelectMany(level => Items(level, _party))
+                        .Where(slot => Object(slot["Spell"], _party) != null)
+                        .Select(slot =>
+                        {
+                            var spell = Object(slot["Spell"], _party)!;
+                            return new
+                            {
+                                name = Name(spell["Blueprint"]),
+                                level = Number(slot["SpellLevel"]),
+                                slot = Number(slot["Index"]),
+                                type = Text(slot["Type"]),
+                                available = Flag(slot["Available"])
+                            };
+                        }),
+                    savedSpontaneousSlots = book["m_SpontaneousSlots"] is JArray slots &&
+                        slots.Any(slot => Number(slot) > 0) ? slots : null
+                })
+        };
+    }
+
+    private string[] MemberIds(string key) =>
+        Items(player[key], _player).Select(member => Text(member["m_UniqueId"])).OfType<string>().ToArray();
+
+    private string? MapLocation(JObject? map, JToken? id)
+    {
+        if (Text(id) is not { } key) return null;
+        var entry = Items(map?["Locations"], _player).FirstOrDefault(location => Text(location["Key"]) == key);
+        return Name(Object(entry?["Value"], _player)?["Blueprint"]) ?? key;
+    }
+
+    private string? Name(JToken? value)
+    {
+        if (Text(value) is not { } id) return null;
+        if (id.Length < 8) return id;
+        var name = names.GetName(id);
+        return name.StartsWith("Blueprint_", StringComparison.Ordinal) ? id : name;
+    }
+
+    private string? BlueprintType(JToken? value) =>
+        Text(value) is { } id ? names.GetBlueprintType(id) : null;
+
+    private static JObject? Object(JToken? value, RefResolver? resolver = null) =>
+        (resolver == null ? value : resolver.Resolve(value)) as JObject;
+
+    private static IEnumerable<JObject> Items(JToken? value, RefResolver resolver) =>
+        (resolver.Resolve(value) as JArray ?? new JArray()).Select(entry => Object(entry, resolver)).OfType<JObject>();
+
+    private static string? Text(JToken? value) => value is JValue scalar && scalar.Type != JTokenType.Null &&
+        !string.IsNullOrWhiteSpace(scalar.ToString()) ? scalar.ToString() : null;
+
+    private static int? Number(JToken? value) => value?.Type == JTokenType.Integer ? value.Value<int>() : null;
+    private static bool? Flag(JToken? value) => value?.Type == JTokenType.Boolean ? value.Value<bool>() : null;
+
+    private static readonly HashSet<string?> DifficultySettings =
+    [
+        "GameDifficulty", "DeathDoor", "TrueDeath", "RemoveNegativeEffectsOnRest", "DamageToParty",
+        "CritsOnParty", "AutoLevelup", "StatsAdjustmentsType", "EnemyDifficulty", "EncumbranceSlowdown",
+        "RespecAllowed", "KingdomDifficulty", "EternalKingdom"
+    ];
+}

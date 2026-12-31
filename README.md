@@ -55,6 +55,18 @@ This project is **complete**. Version **1.17.1** is the final release and no fur
 
 ## Quick Start
 
+### Compact AI export
+
+Run `dotnet run --project PathfinderSaveParser -- --export-ia` from the repository root.
+With a release binary, run `PathfinderSaveParser.exe --export-ia`.
+The command reads the newest Windows save by default. You can also pass a `.zks` file or a folder of saves after the flag.
+The only report created by this command is `Output/Kingmaker-IA.json`.
+
+The export combines the journal, roster, character builds and spell availability, kingdom assignments and history,
+settlements and construction, inventory, and map data. Kingdom day numbers are relative to the kingdom calendar.
+The `unknowns` field identifies data that the exporter cannot verify, including card deadlines, task completion
+dates, and final combat stats. Names come from the bundled blueprint lookup, with IDs retained when a name cannot be resolved.
+
 ### Option A: Prebuilt release (no .NET required)
 
 1. Download the archive for your platform from [Releases](https://github.com/aivanov306/PathfinderKingmakerSaveBuildParser/releases) and extract it.

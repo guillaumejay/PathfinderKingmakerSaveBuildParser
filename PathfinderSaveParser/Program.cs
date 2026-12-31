@@ -23,6 +23,23 @@ class Program
                 .AddJsonFile("appsettings.json", optional: true)
                 .Build();
 
+            if (args.Contains("--export-ia", StringComparer.OrdinalIgnoreCase))
+            {
+                var inputs = args.Where(arg => !arg.Equals("--export-ia", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (inputs.Length > 1)
+                    throw new ArgumentException("Usage: PathfinderSaveParser --export-ia [save.zks or save folder]");
+
+                var source = inputs.SingleOrDefault() ?? Environment.ExpandEnvironmentVariables(
+                    config["PathfinderSaveLocation"] ?? @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games");
+                var archive = Directory.Exists(source) ? SaveFileExtractor.FindLatestSaveFile(source) : source;
+                if (archive == null || !File.Exists(archive) || !Path.GetExtension(archive).Equals(".zks", StringComparison.OrdinalIgnoreCase))
+                    throw new FileNotFoundException($"No .zks save found at {source}.");
+
+                var report = await AiExport.WriteAsync(archive, Path.Combine(Directory.GetCurrentDirectory(), "Output"));
+                Console.WriteLine($"AI export saved to: {report}");
+                return;
+            }
+
             // Load report options from config
             var reportOptions = new ReportOptions();
             config.GetSection("ReportOptions").Bind(reportOptions);
@@ -423,6 +440,8 @@ class Program
         }
         catch (Exception ex)
         {
+            if (args.Contains("--export-ia", StringComparer.OrdinalIgnoreCase))
+                Environment.ExitCode = 1;
             Console.WriteLine($"Error: {ex.Message}");
             Console.WriteLine();
             Console.WriteLine(ex.StackTrace);

@@ -74,12 +74,18 @@ public sealed class AiExport
         var active = MemberIds("PartyCharacters");
         var remote = MemberIds("RemoteCompanions");
         var detached = MemberIds("DetachedPartyCharacters");
+        var former = MemberIds("ExCompanions");
         var units = Items(party["m_EntityData"], _party)
             .Where(unit => Text(unit["UniqueId"]) != null)
             .ToLookup(unit => Text(unit["UniqueId"])!);
 
-        var characters = units.Select(group => group.First()).Select(unit =>
-            Character(unit, characterParser, active, remote, detached)).OfType<object>().ToArray();
+        var characters = units.Select(group =>
+        {
+            var id = group.Key;
+            var roster = active.Contains(id) ? "active" : detached.Contains(id) ? "detached" :
+                remote.Contains(id) ? "reserve" : former.Contains(id) ? "former" : null;
+            return Character(group.First(), characterParser, roster);
+        }).OfType<object>().ToArray();
         var characterIds = units.Select(group => group.Key).ToHashSet();
 
         return new
@@ -170,7 +176,8 @@ public sealed class AiExport
                 {
                     name = Name(entry["EventBlueprint"]),
                     type = BlueprintType(entry["EventBlueprint"]),
-                    appearedOnDay = Number(entry["m_StartedOn"]),
+                    appearedOnDay = Flag(entry["m_IsPlanned"]) != true ? Number(entry["m_StartedOn"]) : null,
+                    scheduledForDay = Flag(entry["m_IsPlanned"]) == true ? Number(entry["m_StartedOn"]) : null,
                     planned = Flag(entry["m_IsPlanned"]),
                     region = Name(Object(entry["Region"], _player)?["Blueprint"]),
                     difficultyModifier = Number(entry["DCModifier"]),
@@ -219,15 +226,27 @@ public sealed class AiExport
         };
     }
 
-    private object? Character(JObject unit, EnhancedCharacterParser parser, string[] active, string[] remote, string[] detached)
+    private object? Character(JObject unit, EnhancedCharacterParser parser, string? roster)
     {
         var descriptor = Object(unit["Descriptor"], _party);
         var progression = Object(descriptor?["Progression"], _party);
         var id = Text(unit["UniqueId"])!;
-        if (progression == null && !active.Contains(id) && !remote.Contains(id) && !detached.Contains(id))
+        if (progression == null && roster == null)
             return null;
 
-        var build = parser.ParseData(unit);
+        CharacterJson? build = null;
+        bool? buildIncomplete = null;
+        try
+        {
+            build = parser.ParseData(unit);
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or OverflowException
+            or InvalidOperationException or InvalidCastException or ArgumentException)
+        {
+            buildIncomplete = true;
+            Console.Error.WriteLine($"Warning: Incomplete character build for {id}: {ex.Message}");
+        }
+
         if (build != null)
         {
             build.FormattedSpellcasting = null;
@@ -242,8 +261,9 @@ public sealed class AiExport
         {
             id,
             name = build == null ? Text(descriptor?["CustomName"]) ?? Name(descriptor?["Blueprint"]) : null,
-            roster = active.Contains(id) ? "active" : detached.Contains(id) ? "detached" : remote.Contains(id) ? "reserve" : null,
+            roster,
             build,
+            buildIncomplete,
             experience = Number(progression?["Experience"]),
             damage = Number(descriptor?["m_Damage"]),
             lifeState = Text(Object(descriptor?["State"], _party)?["LifeState"]),

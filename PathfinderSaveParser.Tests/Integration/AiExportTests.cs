@@ -10,13 +10,7 @@ public class AiExportTests
     [Fact]
     public async Task ExportsReferencedTasksAndPreparedSpellsWithConstructionDates()
     {
-        var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");
-        try
-        {
-            var save = Path.Combine(directory.FullName, "test.zks");
-            using (var zip = ZipFile.Open(save, ZipArchiveMode.Create))
-            {
-                Add(zip, "player.json", """
+        var report = await ExportAsync("""
                     {
                       "PartyCharacters":[{"m_UniqueId":"hero"}],
                       "m_QuestBook":{"PersistentQuests":[{"Blueprint":"quest001","m_State":"Started"}]},
@@ -35,31 +29,107 @@ public class AiExportTests
                         }]
                       }
                     }
-                    """);
-                Add(zip, "party.json", """
+                    """, """
                     {"m_EntityData":[{"UniqueId":"hero","Descriptor":{"m_Spellbooks":[{"Value":{
                       "Blueprint":"spellbook001","m_MemorizedSpells":[[],[
                         {"SpellLevel":1,"Available":false,"Spell":{"$ref":"spell"}}
                       ]],"m_KnownSpells":[[{"$id":"spell","Blueprint":"spell001"}]]
                     }}]}}]}
                     """);
-            }
 
+        Assert.Equal("test.zks", report.SelectToken("save.file")?.Value<string>());
+        Assert.Equal("Started", report.SelectToken("quests[0].status")?.Value<string>());
+        Assert.Single((JArray)report.SelectToken("kingdom.events")!);
+        Assert.Equal("Regent", report.SelectToken("kingdom.events[0].tasks[0].advisorPosition")?.Value<string>());
+        Assert.Equal(29, report.SelectToken("kingdom.events[0].tasks[0].startedOnDay")?.Value<int>());
+        Assert.Equal(36, report.SelectToken("kingdom.settlements[0].buildings[0].finishOnDay")?.Value<int>());
+        Assert.Equal(false, report.SelectToken("characters[0].spellAvailability[0].prepared[0].available")?.Value<bool>());
+        Assert.Contains("eventDeadlines", report["unknowns"]!.Values<string>());
+    }
+
+    [Theory]
+    [InlineData(true, "scheduledForDay", "appearedOnDay", 38)]
+    [InlineData(false, "appearedOnDay", "scheduledForDay", 24)]
+    public async Task UsesTheDateFieldThatMatchesTheEventStatus(bool planned, string expected, string omitted, int day)
+    {
+        var player = new JObject
+        {
+            ["Kingdom"] = new JObject
+            {
+                ["CurrentDay"] = 32,
+                ["ActiveEvents"] = new JArray(new JObject
+                {
+                    ["EventBlueprint"] = "event001",
+                    ["m_IsPlanned"] = planned,
+                    ["m_StartedOn"] = day
+                })
+            }
+        };
+        var report = await ExportAsync(player.ToString(), "{}");
+        var card = report.SelectToken("kingdom.events[0]")!;
+
+        Assert.Equal(day, card[expected]?.Value<int>());
+        Assert.Null(card[omitted]);
+    }
+
+    [Fact]
+    public async Task MarksFormerCompanionsWithoutAddingThemToTheActiveParty()
+    {
+        var report = await ExportAsync("""
+            {"ExCompanions":[{"m_UniqueId":"former-id"}]}
+            """, """
+            {"m_EntityData":[{"UniqueId":"former-id","Descriptor":{"CustomName":"Former companion"}}]}
+            """);
+
+        Assert.Empty((JArray)report["activeParty"]!);
+        Assert.Equal("former", report.SelectToken("characters[0].roster")?.Value<string>());
+        Assert.Equal("Former companion", report.SelectToken("characters[0].name")?.Value<string>());
+    }
+
+    [Fact]
+    public async Task KeepsTheRestOfTheReportWhenOneCharacterBuildIsUnreadable()
+    {
+        var report = await ExportAsync("""
+            {
+              "PartyCharacters":[{"m_UniqueId":"hero"}],
+              "m_QuestBook":{"PersistentQuests":[{"Blueprint":"quest001","m_State":"Started"}]},
+              "Kingdom":{"CurrentDay":32}
+            }
+            """, """
+            {"m_EntityData":[
+              {"UniqueId":"broken","Descriptor":{"CustomName":"Unreadable","Blueprint":"unit0002",
+                "Progression":{"CharacterLevel":1},
+                "m_Spellbooks":[{"Value":{"Blueprint":"spellbook001","m_SpontaneousSlots":["unreadable"]}}]
+              }},
+              {"UniqueId":"hero","Descriptor":{"CustomName":"Hero","Blueprint":"unit0001","Progression":{"CharacterLevel":1}}}
+            ]}
+            """);
+
+        Assert.Equal("Unreadable", report.SelectToken("characters[0].name")?.Value<string>());
+        Assert.True(report.SelectToken("characters[0].buildIncomplete")?.Value<bool>());
+        Assert.NotNull(report.SelectToken("characters[1].build"));
+        Assert.Equal("Started", report.SelectToken("quests[0].status")?.Value<string>());
+        Assert.Equal(32, report.SelectToken("kingdom.stats.kingdomDays")?.Value<int>());
+    }
+
+    private static async Task<JObject> ExportAsync(string player, string party)
+    {
+        var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");
+        try
+        {
+            var save = Path.Combine(directory.FullName, "test.zks");
+            using (var zip = ZipFile.Open(save, ZipArchiveMode.Create))
+            {
+                Add(zip, "player.json", player);
+                Add(zip, "party.json", party);
+            }
             var output = Path.Combine(directory.FullName, "Output");
             var path = await AiExport.WriteAsync(save, output);
             var json = await File.ReadAllTextAsync(path);
-            var report = JObject.Parse(json);
 
             Assert.Single(Directory.GetFiles(output));
             Assert.DoesNotContain('\n', json);
-            Assert.Equal("test.zks", report.SelectToken("save.file")?.Value<string>());
-            Assert.Equal("Started", report.SelectToken("quests[0].status")?.Value<string>());
-            Assert.Single((JArray)report.SelectToken("kingdom.events")!);
-            Assert.Equal("Regent", report.SelectToken("kingdom.events[0].tasks[0].advisorPosition")?.Value<string>());
-            Assert.Equal(29, report.SelectToken("kingdom.events[0].tasks[0].startedOnDay")?.Value<int>());
-            Assert.Equal(36, report.SelectToken("kingdom.settlements[0].buildings[0].finishOnDay")?.Value<int>());
-            Assert.Equal(false, report.SelectToken("characters[0].spellAvailability[0].prepared[0].available")?.Value<bool>());
-            Assert.Contains("eventDeadlines", report["unknowns"]!.Values<string>());
+            return JObject.Parse(json);
         }
         finally
         {

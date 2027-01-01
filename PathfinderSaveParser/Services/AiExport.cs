@@ -355,6 +355,7 @@ public sealed class AiExport
             experience = Number(progression?["Experience"]),
             damage = Number(descriptor?["m_Damage"]),
             lifeState = Text(Object(descriptor?["State"], _party)?["LifeState"]),
+            savedCombatStats = SavedCombatStats(Object(descriptor?["Stats"], _party)),
             buffs = Items(Object(descriptor?["Buffs"], _party)?["m_Facts"], _party)
                 .Select(buff => new { name = Name(buff["Blueprint"]), endsAtGameTime = Text(buff["m_EndTime"]) }),
             resources = Items(Object(descriptor?["Resources"], _party)?["PersistantResources"], _party)
@@ -389,6 +390,34 @@ public sealed class AiExport
         };
     }
 
+    private Dictionary<string, object>? SavedCombatStats(JObject? stats)
+    {
+        if (stats == null) return null;
+
+        var savedStats = new Dictionary<string, object>();
+        foreach (var key in CombatStatKeys)
+        {
+            var stat = Object(stats[key], _party);
+            if (stat == null) continue;
+
+            var modifiers = Items(stat["PersistentModifierList"], _party)
+                .Select(modifier => new
+                {
+                    type = Text(modifier["ModDescriptor"]),
+                    value = Number(modifier["ModValue"]),
+                    stacking = Text(modifier["StackMode"])
+                }).ToArray();
+            savedStats[key] = new
+            {
+                baseValue = Number(stat["m_BaseValue"]),
+                permanentValue = Number(stat["PermanentValue"]),
+                persistentModifiers = modifiers.Length > 0 ? modifiers : null
+            };
+        }
+
+        return savedStats;
+    }
+
     private string[] MemberIds(string key) =>
         Items(player[key], _player).Select(member => Text(member["m_UniqueId"])).OfType<string>().ToArray();
 
@@ -421,6 +450,14 @@ public sealed class AiExport
 
     private static int? Number(JToken? value) => value?.Type == JTokenType.Integer ? value.Value<int>() : null;
     private static bool? Flag(JToken? value) => value?.Type == JTokenType.Boolean ? value.Value<bool>() : null;
+
+    private static readonly string[] CombatStatKeys =
+    [
+        "Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma",
+        "HitPoints", "TemporaryHitPoints", "AC", "Speed", "Initiative",
+        "SaveFortitude", "SaveReflex", "SaveWill", "BaseAttackBonus", "AdditionalAttackBonus",
+        "AdditionalDamage", "AdditionalCMB", "AdditionalCMD"
+    ];
 
     private static readonly HashSet<string?> DifficultySettings =
     [

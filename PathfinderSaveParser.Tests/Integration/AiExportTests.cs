@@ -173,6 +173,29 @@ public class AiExportTests
         Assert.Contains("unrecordedAreaLoot", report["unknowns"]!.Values<string>());
     }
 
+    [Fact]
+    public async Task ExportsSavedCombatValuesWithoutTreatingThemAsFinalTotals()
+    {
+        var report = await ExportAsync("""
+            {"PartyCharacters":[{"m_UniqueId":"hero"}]}
+            """, """
+            {"m_EntityData":[{"UniqueId":"hero","Descriptor":{"m_Damage":0,"Stats":{"$ref":"stats"}}}],
+             "stats":{"$id":"stats","HitPoints":{"m_BaseValue":27,"PermanentValue":27,
+              "PersistentModifierList":[{"$ref":"hpModifier"}]},
+              "AC":{"m_BaseValue":10,"PermanentValue":10},
+              "SaveReflex":{"m_BaseValue":1,"PermanentValue":4}},
+             "modifier":{"$id":"hpModifier","ModDescriptor":"BaseStatBonus","ModValue":10,"StackMode":"Default"}}
+            """);
+
+        var stats = report.SelectToken("characters[0].savedCombatStats")!;
+        Assert.Equal(27, stats.SelectToken("hitPoints.permanentValue")?.Value<int>());
+        Assert.Equal(10, stats.SelectToken("hitPoints.persistentModifiers[0].value")?.Value<int>());
+        Assert.Equal(10, stats.SelectToken("ac.baseValue")?.Value<int>());
+        Assert.Equal(4, stats.SelectToken("saveReflex.permanentValue")?.Value<int>());
+        Assert.Null(stats["saveWill"]);
+        Assert.Contains("finalCombatStats", report["unknowns"]!.Values<string>());
+    }
+
     private static async Task<JObject> ExportAsync(string player, string party, params (string Name, string Json)[] entries)
     {
         var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");

@@ -73,6 +73,9 @@ Names come from the bundled blueprint lookup, with IDs retained when a name cann
 The `areaLoot` section lists saved containers, corpses, and dropped loot in the current area's saved scenes.
 It distinguishes recorded contents, containers viewed with nothing left, and unknown contents.
 Hidden or inactive sources are marked separately. The save cannot establish whether unrecorded sources exist.
+Each character's `savedCombatStats` lists the saved base and permanent values and any saved persistent modifiers.
+Permanent values can already include some modifiers. The game recalculates the displayed totals using equipment,
+conditions and other effects, so the saved values should not be read as final combat totals.
 
 ### Option A: Prebuilt release (no .NET required)
 

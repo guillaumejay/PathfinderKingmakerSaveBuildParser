@@ -16,6 +16,7 @@ class Program
         Console.WriteLine();
 
         const string exportAiFlag = "--export-ai";
+        const string watchFlag = "--watch";
         var exportAi = args.Contains(exportAiFlag, StringComparer.OrdinalIgnoreCase);
 
         try
@@ -28,17 +29,25 @@ class Program
 
             if (exportAi)
             {
-                var inputs = args.Where(arg => !arg.Equals(exportAiFlag, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var inputs = args.Where(arg => !arg.Equals(exportAiFlag, StringComparison.OrdinalIgnoreCase)
+                    && !arg.Equals(watchFlag, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (inputs.Length > 1)
-                    throw new ArgumentException("Usage: PathfinderSaveParser --export-ai [save.zks or save folder]");
+                    throw new ArgumentException("Usage: PathfinderSaveParser --export-ai [--watch] [save.zks or save folder]");
 
                 var source = inputs.SingleOrDefault() ?? Environment.ExpandEnvironmentVariables(
                     config["PathfinderSaveLocation"] ?? @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games");
+                var outputFolder = Path.Combine(Directory.GetCurrentDirectory(), "Output");
+                if (args.Contains(watchFlag, StringComparer.OrdinalIgnoreCase))
+                {
+                    await WatchAsync(source, outputFolder);
+                    return;
+                }
+
                 var archive = Directory.Exists(source) ? SaveFileExtractor.FindLatestSaveFile(source) : source;
                 if (archive == null || !File.Exists(archive) || !Path.GetExtension(archive).Equals(".zks", StringComparison.OrdinalIgnoreCase))
                     throw new FileNotFoundException($"No .zks save found at {source}.");
 
-                var report = await AiExport.WriteAsync(archive, Path.Combine(Directory.GetCurrentDirectory(), "Output"));
+                var report = await AiExport.WriteAsync(archive, outputFolder);
                 Console.WriteLine($"AI export saved to: {report}");
                 return;
             }
@@ -450,5 +459,28 @@ class Program
             Console.WriteLine(ex.StackTrace);
         }
 
+    }
+
+    private static async Task WatchAsync(string source, string outputFolder)
+    {
+        if (!Directory.Exists(source) && !File.Exists(source))
+            throw new FileNotFoundException($"No save or save folder found at {source}.");
+
+        Console.WriteLine($"Checking {source} every 2 minutes. Press Ctrl+C to stop.");
+        var watcher = new AiExportWatcher(source, outputFolder);
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(2));
+        do
+        {
+            try
+            {
+                var save = await watcher.CheckAsync();
+                if (save != null)
+                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Exported {Path.GetFileName(save)}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Export failed, retrying at the next check: {ex.Message}");
+            }
+        } while (await timer.WaitForNextTickAsync());
     }
 }

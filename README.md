@@ -60,6 +60,7 @@ This project is **complete**. Version **1.17.1** is the final release and no fur
 Run `dotnet run --project PathfinderSaveParser -- --export-ai` from the repository root.
 With a release binary, run `PathfinderSaveParser.exe --export-ai`.
 The command reads the newest Windows save by default. You can also pass a `.zks` file or a folder of saves after the flag.
+Add `--watch` to check for a new save every 2 minutes and refresh the export when there is one. Press Ctrl+C to stop.
 The only report created by this command is `Output/Kingmaker-AI.json`.
 
 The export combines the journal, roster, character builds and spell availability, kingdom assignments and history,

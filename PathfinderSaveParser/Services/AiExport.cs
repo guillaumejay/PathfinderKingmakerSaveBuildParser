@@ -25,7 +25,11 @@ public sealed class AiExport
 
     public static async Task<string> WriteAsync(string savePath, string outputDirectory)
     {
-        using var archive = ZipFile.OpenRead(savePath);
+        // Read from a copy, without locking the save, so the game can overwrite it at any time.
+        using var copy = new MemoryStream();
+        using (var file = new FileStream(savePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            await file.CopyToAsync(copy);
+        using var archive = new ZipArchive(copy, ZipArchiveMode.Read);
         var export = new AiExport(Read(archive, "player.json"), Read(archive, "party.json"), new BlueprintLookupService());
         var header = archive.GetEntry("header.json") == null ? null : Read(archive, "header.json");
         var report = export.Build(Path.GetFileName(savePath), header, archive);

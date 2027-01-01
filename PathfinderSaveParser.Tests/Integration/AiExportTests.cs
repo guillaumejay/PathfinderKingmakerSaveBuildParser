@@ -305,6 +305,51 @@ public class AiExportTests
         Assert.Equal(["pelt0001"], source.SelectTokens("items[*].name").Values<string>());
     }
 
+    [Fact]
+    public async Task WatcherExportsOnlyNewSavesAndRetriesUnreadableOnes()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var output = Path.Combine(folder, "Output");
+            var watcher = new AiExportWatcher(folder, output);
+            var start = DateTime.UtcNow.AddHours(-1);
+            Assert.Null(await watcher.CheckAsync());
+
+            var first = WriteSave("first.zks", start);
+            Assert.Equal(first, await watcher.CheckAsync());
+            Assert.Null(await watcher.CheckAsync());
+
+            WriteSave("first.zks", start.AddMinutes(1));
+            Assert.Equal(first, await watcher.CheckAsync());
+
+            var second = Path.Combine(folder, "second.zks");
+            File.WriteAllText(second, "partial");
+            File.SetLastWriteTimeUtc(second, start.AddMinutes(2));
+            await Assert.ThrowsAsync<InvalidDataException>(watcher.CheckAsync);
+            WriteSave("second.zks", start.AddMinutes(2));
+            Assert.Equal(second, await watcher.CheckAsync());
+            Assert.Contains("second.zks", File.ReadAllText(Path.Combine(output, "Kingmaker-AI.json")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        string WriteSave(string name, DateTime modified)
+        {
+            var path = Path.Combine(folder, name);
+            File.Delete(path);
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                Add(zip, "player.json", "{}");
+                Add(zip, "party.json", "{}");
+            }
+            File.SetLastWriteTimeUtc(path, modified);
+            return path;
+        }
+    }
+
     private static async Task<JObject> ExportAsync(string player, string party, params (string Name, string Json)[] entries)
     {
         var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");

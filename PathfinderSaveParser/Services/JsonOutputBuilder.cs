@@ -10,7 +10,7 @@ namespace PathfinderSaveParser.Services;
 public class JsonOutputBuilder
 {
     private readonly BlueprintLookupService _blueprintLookup;
-    private readonly RefResolver? _resolver;
+    private readonly RefResolver _resolver;
     private readonly ReportOptions _options;
     private readonly ItemCategorizationService _categorization;
     private readonly EnhancedCharacterParser _characterParser;
@@ -20,11 +20,11 @@ public class JsonOutputBuilder
     public JsonOutputBuilder(BlueprintLookupService blueprintLookup, RefResolver? resolver = null, ReportOptions? options = null, string? mainCharacterUniqueId = null)
     {
         _blueprintLookup = blueprintLookup;
-        _resolver = resolver;
+        _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _options = options ?? new ReportOptions();
         _categorization = new ItemCategorizationService();
-        _characterParser = new EnhancedCharacterParser(blueprintLookup, resolver ?? throw new ArgumentNullException(nameof(resolver)), _options, mainCharacterUniqueId);
-        _inventoryParser = new InventoryParser(blueprintLookup, _categorization, _options);
+        _characterParser = new EnhancedCharacterParser(blueprintLookup, _resolver, _options, mainCharacterUniqueId);
+        _inventoryParser = new InventoryParser(blueprintLookup, _categorization, _resolver, _options);
         _mainCharacterUniqueId = mainCharacterUniqueId;
     }
 
@@ -86,7 +86,7 @@ public class JsonOutputBuilder
     public InventoryJson BuildInventoryJson(ItemCollection? personalChest, JToken? partyJson)
     {
         // Delegate to InventoryParser (single source of truth for inventory parsing)
-        return _inventoryParser.ParseData(personalChest, partyJson, _resolver);
+        return _inventoryParser.ParseData(personalChest, partyJson);
     }
 
     private bool IsPositionAvailable(string? positionType, Kingdom kingdom)
@@ -230,7 +230,7 @@ public class JsonOutputBuilder
         return _characterParser.ParseData(rawUnit);
     }
 
-    private List<ArtisanJson>? BuildArtisansJson(List<Artisan>? artisans)
+    internal List<ArtisanJson>? BuildArtisansJson(List<Artisan>? artisans)
     {
         if (artisans == null || artisans.Count == 0) return null;
 

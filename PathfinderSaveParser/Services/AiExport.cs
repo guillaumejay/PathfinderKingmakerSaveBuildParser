@@ -8,19 +8,19 @@ namespace PathfinderSaveParser.Services;
 
 public sealed class AiExport
 {
-    private readonly JObject player;
-    private readonly JObject party;
-    private readonly BlueprintLookupService names;
-    private readonly RefResolver _player;
-    private readonly RefResolver _party;
+    private readonly JObject _player;
+    private readonly JObject _party;
+    private readonly BlueprintLookupService _names;
+    private readonly RefResolver _playerRefs;
+    private readonly RefResolver _partyRefs;
 
     private AiExport(JObject player, JObject party, BlueprintLookupService names)
     {
-        this.player = player;
-        this.party = party;
-        this.names = names;
-        _player = new RefResolver(player);
-        _party = new RefResolver(party);
+        _player = player;
+        _party = party;
+        _names = names;
+        _playerRefs = new RefResolver(player);
+        _partyRefs = new RefResolver(party);
     }
 
     public static async Task<string> WriteAsync(string savePath, string outputDirectory)
@@ -66,21 +66,22 @@ public sealed class AiExport
 
     private object Build(string file, JObject? header, ZipArchive archive)
     {
-        var save = player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
-        var options = new ReportOptions { IncludeAllWeaponSets = true, ShowEmptySlots = false };
-        var mainCharacter = Text(Object(player["m_MainCharacter"])?["m_UniqueId"]);
-        var builder = new JsonOutputBuilder(names, _party, options, mainCharacter);
-        var characterParser = new EnhancedCharacterParser(names, _party, options, mainCharacter);
-        var kingdom = Object(player["Kingdom"], _player);
-        var map = Object(player["m_GlobalMap"], _player);
-        var position = Object(map?["PartyPosition"], _player);
-        var difficulty = Object(player["Difficulty"], _player);
-        var settings = Items(Object(player["UISettings"], _player)?["SettingsList"], _player);
+        var save = _player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
+        // Only skips the formatted spell text; the structured spellbooks are always parsed.
+        var options = new ReportOptions { IncludeSpellcasting = false };
+        var mainCharacter = Text(Object(_player["m_MainCharacter"])?["m_UniqueId"]);
+        var builder = new JsonOutputBuilder(_names, _partyRefs, options, mainCharacter);
+        var characterParser = new EnhancedCharacterParser(_names, _partyRefs, options, mainCharacter);
+        var kingdom = Object(_player["Kingdom"], _playerRefs);
+        var map = Object(_player["m_GlobalMap"], _playerRefs);
+        var position = Object(map?["PartyPosition"], _playerRefs);
+        var difficulty = Object(_player["Difficulty"], _playerRefs);
+        var settings = Items(Object(_player["UISettings"], _playerRefs)?["SettingsList"], _playerRefs);
         var active = MemberIds("PartyCharacters");
         var remote = MemberIds("RemoteCompanions");
         var detached = MemberIds("DetachedPartyCharacters");
         var former = MemberIds("ExCompanions");
-        var units = Items(party["m_EntityData"], _party)
+        var units = Items(_party["m_EntityData"], _partyRefs)
             .Where(unit => Text(unit["UniqueId"]) != null)
             .ToLookup(unit => Text(unit["UniqueId"])!);
 
@@ -91,7 +92,6 @@ public sealed class AiExport
                 remote.Contains(id) ? "reserve" : former.Contains(id) ? "former" : null;
             return Character(group.First(), characterParser, roster);
         }).OfType<object>().ToArray();
-        var characterIds = units.Select(group => group.Key).ToHashSet();
 
         return new
         {
@@ -100,9 +100,9 @@ public sealed class AiExport
             {
                 file,
                 label = Text(header?["Name"]),
-                area = Text(header?["AreaNameOverride"]) ?? Name(player["CurrentArea"]),
-                elapsedGameTime = Text(player["GameTime"]),
-                chapter = Text(player["Chapter"]),
+                area = Text(header?["AreaNameOverride"]) ?? Name(_player["CurrentArea"]),
+                elapsedGameTime = Text(_player["GameTime"]),
+                chapter = Text(_player["Chapter"]),
                 difficulty = new
                 {
                     preset = Name(difficulty?["Blueprint"]),
@@ -111,11 +111,11 @@ public sealed class AiExport
                         .Select(entry => new { key = Text(entry["Key"]), value = Text(entry["Value"]) })
                 }
             },
-            quests = Items(Object(player["m_QuestBook"], _player)?["PersistentQuests"], _player).Select(quest => new
+            quests = Items(Object(_player["m_QuestBook"], _playerRefs)?["PersistentQuests"], _playerRefs).Select(quest => new
             {
                 name = Name(quest["Blueprint"]),
                 status = Text(quest["m_State"]),
-                objectives = Items(quest["PersistentObjectives"], _player)
+                objectives = Items(quest["PersistentObjectives"], _playerRefs)
                     .Where(objective => Flag(objective["m_IsVisible"]) == true)
                     .OrderBy(objective => Number(objective["Order"]))
                     .Select(objective => new
@@ -127,10 +127,10 @@ public sealed class AiExport
             }),
             kingdom = kingdom == null ? null : BuildKingdom(kingdom, save, builder),
             activeParty = active,
-            unresolvedPartyMembers = active.Concat(remote).Concat(detached).Distinct().Where(id => !characterIds.Contains(id)),
+            unresolvedPartyMembers = active.Concat(remote).Concat(detached).Distinct().Where(id => !units.Contains(id)),
             characters,
-            inventory = builder.BuildInventoryJson(save.SharedStash, party),
-            areaLoot = BuildAreaLoot(archive, Text(player["CurrentArea"]) ?? Text(header?["Area"])),
+            inventory = builder.BuildInventoryJson(save.SharedStash, _party),
+            areaLoot = BuildAreaLoot(archive, Text(_player["CurrentArea"]) ?? Text(header?["Area"])),
             map = new
             {
                 lastLocation = MapLocation(map, map?["LastLocation"]),
@@ -139,9 +139,7 @@ public sealed class AiExport
                 edgePosition = Text(position?["Edge"]) == null ? null : position?["EdgePosition"]?.Value<double?>(),
                 explored = builder.BuildExploredLocationsJson(save.GlobalMap)
             },
-            unknowns = kingdom == null
-                ? new[] { "finalCombatStats", "localizedNames", "unrecordedAreaLoot" }
-                : new[] { "eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn", "finalCombatStats", "localizedNames", "unrecordedAreaLoot" }
+            unknowns = (kingdom == null ? [] : KingdomUnknowns).Concat(CommonUnknowns)
         };
     }
 
@@ -166,46 +164,11 @@ public sealed class AiExport
                     continue;
                 }
 
-                var sources = new List<object>();
-                foreach (var entity in Items(state["m_EntityData"], resolver))
-                {
-                    foreach (var component in Items(entity["m_ComponentsData"], resolver))
-                    {
-                        if (Text(component["ComponentTypeName"]) != "LootComponent") continue;
-                        var data = Object(component["Data"], resolver);
-                        var loot = Object(data?["Loot"], resolver);
-                        var inventory = resolver.Resolve(loot?["m_Items"]) as JArray;
-                        var items = Items(inventory, resolver).Where(item => Text(item["m_Blueprint"]) != null)
-                            .Select(item => new
-                            {
-                                name = Name(item["m_Blueprint"]),
-                                count = Number(item["m_Count"]),
-                                identified = Flag(item["IsIdentified"])
-                            }).ToArray();
-                        var viewed = Flag(data?["IsViewed"]);
-                        var position = Object(entity["m_SavedPosition"], resolver);
-                        var unit = Name(data?["Unit"]);
-                        var dropped = Text(entity["$type"])?.Contains("DroppedLoot+", StringComparison.Ordinal) == true;
-                        sources.Add(new
-                        {
-                            id = Text(entity["UniqueId"]),
-                            kind = dropped ? (unit == null ? "droppedLoot" : "corpse") : "container",
-                            unit,
-                            state = items.Length > 0 ? "itemsRecorded" :
-                                inventory?.Count == 0 && viewed == true ? "emptyAfterViewing" : "unknown",
-                            viewed,
-                            revealed = Flag(entity["m_IsRevealed"]),
-                            inGame = Flag(entity["m_IsInGame"]),
-                            enabled = Flag(data?["Enabled"]),
-                            alreadyUnlocked = Flag(data?["AlreadyUnlocked"]),
-                            position = position == null ? null : new { x = position["x"], y = position["y"], z = position["z"] },
-                            items,
-                            unresolvedItems = inventory is { Count: var count } && count > items.Length
-                                ? count - items.Length : (int?)null
-                        });
-                    }
-                }
-
+                var sources = Items(state["m_EntityData"], resolver)
+                    .SelectMany(entity => Items(entity["m_ComponentsData"], resolver)
+                        .Where(component => Text(component["ComponentTypeName"]) == "LootComponent")
+                        .Select(component => LootSource(entity, component, resolver)))
+                    .ToArray();
                 scenes.Add(new { name = Text(state["SceneName"]), sources });
             }
             catch (Exception ex) when (ex is JsonException or InvalidDataException)
@@ -219,19 +182,52 @@ public sealed class AiExport
         return new { area, scenes, unreadableScenes };
     }
 
+    private object LootSource(JObject entity, JObject component, RefResolver resolver)
+    {
+        var data = Object(component["Data"], resolver);
+        var inventory = resolver.Resolve(Object(data?["Loot"], resolver)?["m_Items"]) as JArray;
+        var items = Items(inventory, resolver).Where(item => Text(item["m_Blueprint"]) != null)
+            .Select(item => new
+            {
+                name = Name(item["m_Blueprint"]),
+                count = Number(item["m_Count"]),
+                identified = Flag(item["IsIdentified"])
+            }).ToArray();
+        var viewed = Flag(data?["IsViewed"]);
+        var position = Object(entity["m_SavedPosition"], resolver);
+        var unit = Name(data?["Unit"]);
+        var dropped = Text(entity["$type"])?.Contains("DroppedLoot+", StringComparison.Ordinal) == true;
+        return new
+        {
+            id = Text(entity["UniqueId"]),
+            kind = dropped ? (unit == null ? "droppedLoot" : "corpse") : "container",
+            unit,
+            state = items.Length > 0 ? "itemsRecorded" :
+                inventory?.Count == 0 && viewed == true ? "emptyAfterViewing" : "unknown",
+            viewed,
+            revealed = Flag(entity["m_IsRevealed"]),
+            inGame = Flag(entity["m_IsInGame"]),
+            enabled = Flag(data?["Enabled"]),
+            alreadyUnlocked = Flag(data?["AlreadyUnlocked"]),
+            position = position == null ? null : new { x = position["x"], y = position["y"], z = position["z"] },
+            items,
+            unresolvedItems = inventory?.Count > items.Length ? inventory.Count - items.Length : (int?)null
+        };
+    }
+
     private object BuildKingdom(JObject kingdom, PlayerSaveFile save, JsonOutputBuilder builder)
     {
-        var leaders = Items(kingdom["Leaders"], _player).ToArray();
-        var assigned = leaders.Select(leader => (Leader: leader, Task: Object(leader["AssignedTask"], _player)))
+        var leaders = Items(kingdom["Leaders"], _playerRefs).ToArray();
+        var assigned = leaders.Select(leader => (Leader: leader, Task: Object(leader["AssignedTask"], _playerRefs)))
             .Where(entry => entry.Task != null).ToArray();
-        var tasks = Items(kingdom["ActiveTasks"], _player).Concat(assigned.Select(entry => entry.Task!))
+        var tasks = Items(kingdom["ActiveTasks"], _playerRefs).Concat(assigned.Select(entry => entry.Task!))
             .DistinctBy(task => Text(task["$id"]) ?? task.ToString(Formatting.None)).ToArray();
-        var eventTasks = tasks.ToLookup(task => Object(task["Event"], _player));
-        var summaries = builder.BuildSettlementsJson(save.Kingdom).ToLookup(settlement => settlement.RegionName);
+        var eventTasks = tasks.ToLookup(task => Object(task["Event"], _playerRefs));
+        var regions = (save.Kingdom?.Regions ?? []).ToLookup(region => region.Blueprint);
 
         object Task(JObject task)
         {
-            var leader = Object(task["AssignedLeader"], _player);
+            var leader = Object(task["AssignedLeader"], _playerRefs);
             var position = Text(leader?["Type"]) ?? Text(assigned.FirstOrDefault(entry => entry.Task == task).Leader?["Type"]);
             return new
             {
@@ -239,7 +235,7 @@ public sealed class AiExport
                 advisorPosition = position,
                 started = Flag(task["IsStarted"]),
                 startedOnDay = Flag(task["IsStarted"]) == true ? Number(task["StartedOn"]) : null,
-                region = Name(Object(task["Region"], _player)?["Blueprint"]),
+                region = Name(Object(task["Region"], _playerRefs)?["Blueprint"]),
                 consumableBonus = Number(task["UseConsumableBonus"])
             };
         }
@@ -248,7 +244,7 @@ public sealed class AiExport
         {
             stats = builder.BuildKingdomJson(save.Kingdom, save.Money, save.GameTime, null),
             turn = Number(kingdom["CurrentTurn"]),
-            events = Items(kingdom["ActiveEvents"], _player)
+            events = Items(kingdom["ActiveEvents"], _playerRefs)
                 .Concat(eventTasks.Select(group => group.Key).OfType<JObject>())
                 .DistinctBy(entry => Text(entry["$id"]) ?? entry.ToString(Formatting.None))
                 .Where(entry => Flag(entry["IsFinished"]) != true)
@@ -266,13 +262,13 @@ public sealed class AiExport
                         appearedOnDay = planned != true ? day : null,
                         scheduledForDay = planned == true ? day : null,
                         planned,
-                        region = Name(Object(entry["Region"], _player)?["Blueprint"]),
+                        region = Name(Object(entry["Region"], _playerRefs)?["Blueprint"]),
                         difficultyModifier = Number(entry["DCModifier"]),
                         tasks = matchingTasks.Select(Task)
                     };
                 }),
             otherTasks = eventTasks[null].Select(Task),
-            history = Items(kingdom["EventHistory"], _player).Select(entry => new
+            history = Items(kingdom["EventHistory"], _playerRefs).Select(entry => new
             {
                 name = Name(entry["Event"]),
                 type = Text(entry["Type"]),
@@ -283,24 +279,23 @@ public sealed class AiExport
                 difficulty = Number(entry["DC"]),
                 roll = Number(entry["Roll"]),
                 margin = Number(entry["Margin"]),
-                changes = Object(entry["TotalChanges"], _player)?["m_Changes"],
-                buildPointsChange = Number(Object(entry["TotalChanges"], _player)?["BPOneTime"])
+                changes = Object(entry["TotalChanges"], _playerRefs)?["m_Changes"],
+                buildPointsChange = Number(Object(entry["TotalChanges"], _playerRefs)?["BPOneTime"])
             }),
-            settlements = Items(kingdom["Regions"], _player)
+            settlements = Items(kingdom["Regions"], _playerRefs)
                 .Where(region => Flag(region["IsClaimed"]) == true)
                 .Select(region =>
                 {
-                    var settlement = Object(region["Settlement"], _player);
-                    var regionName = Name(region["Blueprint"]);
+                    var settlement = Object(region["Settlement"], _playerRefs);
                     return new
                     {
-                        region = regionName,
+                        region = Name(region["Blueprint"]),
                         claimed = true,
                         name = Text(settlement?["Name"]),
-                        capital = Text(region["Blueprint"]) == "caacbcf9f6d6561459f526e584ded703",
+                        capital = Text(region["Blueprint"]) == CapitalRegionId,
                         level = Text(settlement?["Level"]),
                         freeSlots = Number(settlement?["m_SlotsLeft"]),
-                        buildings = Items(Object(settlement?["m_Buildings"], _player)?["m_Facts"], _player)
+                        buildings = Items(Object(settlement?["m_Buildings"], _playerRefs)?["m_Facts"], _playerRefs)
                             .Select(building => new
                             {
                                 name = Name(building["Blueprint"]),
@@ -308,7 +303,8 @@ public sealed class AiExport
                                 finishOnDay = Number(building["FinishedOn"]),
                                 disabled = Flag(building["IsDisabled"])
                             }),
-                        artisans = summaries[regionName].FirstOrDefault()?.Artisans
+                        artisans = settlement == null ? null
+                            : builder.BuildArtisansJson(regions[Text(region["Blueprint"])].FirstOrDefault()?.Artisans)
                     };
                 })
         };
@@ -316,8 +312,8 @@ public sealed class AiExport
 
     private object? Character(JObject unit, EnhancedCharacterParser parser, string? roster)
     {
-        var descriptor = Object(unit["Descriptor"], _party);
-        var progression = Object(descriptor?["Progression"], _party);
+        var descriptor = Object(unit["Descriptor"], _partyRefs);
+        var progression = Object(descriptor?["Progression"], _partyRefs);
         var id = Text(unit["UniqueId"])!;
         if (progression == null && roster == null)
             return null;
@@ -335,14 +331,10 @@ public sealed class AiExport
             Console.Error.WriteLine($"Warning: Incomplete character build for {id}: {ex.Message}");
         }
 
-        if (build != null)
+        if (build?.Equipment?.WeaponSets?.Count > 0)
         {
-            build.FormattedSpellcasting = null;
-            if (build.Equipment?.WeaponSets?.Count > 0)
-            {
-                build.Equipment.MainHand = null;
-                build.Equipment.OffHand = null;
-            }
+            build.Equipment.MainHand = null;
+            build.Equipment.OffHand = null;
         }
 
         return new
@@ -354,27 +346,27 @@ public sealed class AiExport
             buildIncomplete,
             experience = Number(progression?["Experience"]),
             damage = Number(descriptor?["m_Damage"]),
-            lifeState = Text(Object(descriptor?["State"], _party)?["LifeState"]),
-            savedCombatStats = SavedCombatStats(Object(descriptor?["Stats"], _party)),
-            buffs = Items(Object(descriptor?["Buffs"], _party)?["m_Facts"], _party)
+            lifeState = Text(Object(descriptor?["State"], _partyRefs)?["LifeState"]),
+            savedCombatStats = SavedCombatStats(Object(descriptor?["Stats"], _partyRefs)),
+            buffs = Items(Object(descriptor?["Buffs"], _partyRefs)?["m_Facts"], _partyRefs)
                 .Select(buff => new { name = Name(buff["Blueprint"]), endsAtGameTime = Text(buff["m_EndTime"]) }),
-            resources = Items(Object(descriptor?["Resources"], _party)?["PersistantResources"], _party)
+            resources = Items(Object(descriptor?["Resources"], _partyRefs)?["PersistantResources"], _partyRefs)
                 .Select(resource => new
                 {
                     name = Name(resource["Blueprint"] ?? resource["m_Blueprint"] ?? resource["Resource"]),
                     remaining = Number(resource["Amount"] ?? resource["m_Amount"])
                 }),
-            spellAvailability = Items(descriptor?["m_Spellbooks"], _party)
-                .Select(book => Object(book["Value"], _party)).OfType<JObject>()
+            spellAvailability = Items(descriptor?["m_Spellbooks"], _partyRefs)
+                .Select(book => Object(book["Value"], _partyRefs)).OfType<JObject>()
                 .Select(book => new
                 {
                     spellbook = Name(book["Blueprint"]),
                     prepared = (book["m_MemorizedSpells"] as JArray ?? new JArray())
-                        .SelectMany(level => Items(level, _party))
-                        .Where(slot => Object(slot["Spell"], _party) != null)
+                        .SelectMany(level => Items(level, _partyRefs))
+                        .Where(slot => Object(slot["Spell"], _partyRefs) != null)
                         .Select(slot =>
                         {
-                            var spell = Object(slot["Spell"], _party)!;
+                            var spell = Object(slot["Spell"], _partyRefs)!;
                             return new
                             {
                                 name = Name(spell["Blueprint"]),
@@ -397,10 +389,10 @@ public sealed class AiExport
         var savedStats = new Dictionary<string, object>();
         foreach (var key in CombatStatKeys)
         {
-            var stat = Object(stats[key], _party);
+            var stat = Object(stats[key], _partyRefs);
             if (stat == null) continue;
 
-            var modifiers = Items(stat["PersistentModifierList"], _party)
+            var modifiers = Items(stat["PersistentModifierList"], _partyRefs)
                 .Select(modifier => new
                 {
                     type = Text(modifier["ModDescriptor"]),
@@ -419,25 +411,20 @@ public sealed class AiExport
     }
 
     private string[] MemberIds(string key) =>
-        Items(player[key], _player).Select(member => Text(member["m_UniqueId"])).OfType<string>().ToArray();
+        Items(_player[key], _playerRefs).Select(member => Text(member["m_UniqueId"])).OfType<string>().ToArray();
 
     private string? MapLocation(JObject? map, JToken? id)
     {
         if (Text(id) is not { } key) return null;
-        var entry = Items(map?["Locations"], _player).FirstOrDefault(location => Text(location["Key"]) == key);
-        return Name(Object(entry?["Value"], _player)?["Blueprint"]) ?? key;
+        var entry = Items(map?["Locations"], _playerRefs).FirstOrDefault(location => Text(location["Key"]) == key);
+        return Name(Object(entry?["Value"], _playerRefs)?["Blueprint"]) ?? key;
     }
 
-    private string? Name(JToken? value)
-    {
-        if (Text(value) is not { } id) return null;
-        if (id.Length < 8) return id;
-        var name = names.GetName(id);
-        return name.StartsWith("Blueprint_", StringComparison.Ordinal) ? id : name;
-    }
+    private string? Name(JToken? value) =>
+        Text(value) is { } id ? _names.TryGetName(id) ?? id : null;
 
     private string? BlueprintType(JToken? value) =>
-        Text(value) is { } id ? names.GetBlueprintType(id) : null;
+        Text(value) is { } id ? _names.GetBlueprintType(id) : null;
 
     private static JObject? Object(JToken? value, RefResolver? resolver = null) =>
         (resolver == null ? value : resolver.Resolve(value)) as JObject;
@@ -450,6 +437,11 @@ public sealed class AiExport
 
     private static int? Number(JToken? value) => value?.Type == JTokenType.Integer ? value.Value<int>() : null;
     private static bool? Flag(JToken? value) => value?.Type == JTokenType.Boolean ? value.Value<bool>() : null;
+
+    private const string CapitalRegionId = "caacbcf9f6d6561459f526e584ded703";
+
+    private static readonly string[] KingdomUnknowns = ["eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn"];
+    private static readonly string[] CommonUnknowns = ["finalCombatStats", "localizedNames", "unrecordedAreaLoot"];
 
     private static readonly string[] CombatStatKeys =
     [

@@ -219,14 +219,7 @@ public class AiExportTests
         }
         finally
         {
-            File.Delete(Path.Combine(directory.FullName, "test.zks"));
-            var output = Path.Combine(directory.FullName, "Output");
-            if (Directory.Exists(output))
-            {
-                File.Delete(Path.Combine(output, "Kingmaker-IA.json"));
-                Directory.Delete(output);
-            }
-            directory.Delete();
+            directory.Delete(recursive: true);
         }
     }
 

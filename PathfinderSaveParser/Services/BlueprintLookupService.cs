@@ -102,8 +102,13 @@ public class BlueprintLookupService
         if (string.IsNullOrEmpty(blueprintId))
             return "Unknown";
 
-        return _blueprintNames.TryGetValue(blueprintId, out var name) ? name : $"Blueprint_{blueprintId[..8]}";
+        return TryGetName(blueprintId) ?? $"Blueprint_{blueprintId[..8]}";
     }
+
+    /// <summary>
+    /// Get the blueprint name, or null when the database does not contain it
+    /// </summary>
+    public string? TryGetName(string blueprintId) => _blueprintNames.GetValueOrDefault(blueprintId);
     
     public string? GetEquipmentType(string? blueprintId)
     {

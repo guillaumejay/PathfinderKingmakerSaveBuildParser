@@ -15,6 +15,9 @@ class Program
         Console.WriteLine("=== Pathfinder: Kingmaker Save File Parser ===");
         Console.WriteLine();
 
+        const string exportIaFlag = "--export-ia";
+        var exportIa = args.Contains(exportIaFlag, StringComparer.OrdinalIgnoreCase);
+
         try
         {
             // Load configuration
@@ -23,9 +26,9 @@ class Program
                 .AddJsonFile("appsettings.json", optional: true)
                 .Build();
 
-            if (args.Contains("--export-ia", StringComparer.OrdinalIgnoreCase))
+            if (exportIa)
             {
-                var inputs = args.Where(arg => !arg.Equals("--export-ia", StringComparison.OrdinalIgnoreCase)).ToArray();
+                var inputs = args.Where(arg => !arg.Equals(exportIaFlag, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (inputs.Length > 1)
                     throw new ArgumentException("Usage: PathfinderSaveParser --export-ia [save.zks or save folder]");
 
@@ -242,7 +245,6 @@ class Program
             var blueprintLookup = new BlueprintLookupService();
             var itemCategorization = new ItemCategorizationService();
             var kingdomParser = new KingdomStatsParser(blueprintLookup, reportOptions);
-            var inventoryParser = new InventoryParser(blueprintLookup, itemCategorization, reportOptions);
             
             // Get main character unique ID from player.json
             var mainCharacterUniqueId = playerJson["m_MainCharacter"]?["m_UniqueId"]?.ToString();
@@ -250,6 +252,7 @@ class Program
             // Create RefResolver for party.json
             Console.WriteLine("Indexing party.json references...");
             var partyResolver = new RefResolver(partyJson);
+            var inventoryParser = new InventoryParser(blueprintLookup, itemCategorization, partyResolver, reportOptions);
             var enhancedParser = new EnhancedCharacterParser(blueprintLookup, partyResolver, reportOptions, mainCharacterUniqueId);
             var jsonBuilder = new JsonOutputBuilder(blueprintLookup, partyResolver, reportOptions, mainCharacterUniqueId);
             Console.WriteLine("Reference indexing complete.");
@@ -285,7 +288,7 @@ class Program
             // Parse Inventory (Personal Chest + Shared Party Inventory)
             if (reportOptions.IncludeInventory)
             {
-                var inventoryReport = inventoryParser.ParseBothInventories(playerSave.SharedStash, partyJson, partyResolver);
+                var inventoryReport = inventoryParser.ParseBothInventories(playerSave.SharedStash, partyJson);
                 var inventoryOutputPath = Path.Combine(outputDir, "inventory.txt");
                 await File.WriteAllTextAsync(inventoryOutputPath, inventoryReport);
                 Console.WriteLine(inventoryReport);
@@ -440,7 +443,7 @@ class Program
         }
         catch (Exception ex)
         {
-            if (args.Contains("--export-ia", StringComparer.OrdinalIgnoreCase))
+            if (exportIa)
                 Environment.ExitCode = 1;
             Console.WriteLine($"Error: {ex.Message}");
             Console.WriteLine();

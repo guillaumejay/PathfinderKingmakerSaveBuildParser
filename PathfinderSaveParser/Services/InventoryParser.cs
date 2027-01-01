@@ -13,24 +13,26 @@ public class InventoryParser
     private readonly BlueprintLookupService _blueprintLookup;
     private readonly ItemCategorizationService _categorization;
     private readonly ReportOptions _options;
+    private readonly RefResolver _resolver;
 
-    public InventoryParser(BlueprintLookupService blueprintLookup, ItemCategorizationService categorizationService, ReportOptions options)
+    public InventoryParser(BlueprintLookupService blueprintLookup, ItemCategorizationService categorizationService, RefResolver resolver, ReportOptions options)
     {
         _blueprintLookup = blueprintLookup;
         _categorization = categorizationService;
         _options = options;
+        _resolver = resolver;
     }
 
     /// <summary>
     /// Parses both inventories and returns structured data.
     /// This is the single source of truth for inventory parsing.
     /// </summary>
-    public InventoryJson ParseData(ItemCollection? personalChest, JToken? partyJson, RefResolver? resolver = null)
+    public InventoryJson ParseData(ItemCollection? personalChest, JToken? partyJson)
     {
         return new InventoryJson
         {
             PersonalChest = BuildInventoryCollectionJson(ParseItemsFromCollection(personalChest)),
-            SharedInventory = BuildInventoryCollectionJson(ParseItemsFromParty(partyJson, resolver))
+            SharedInventory = BuildInventoryCollectionJson(ParseItemsFromParty(partyJson))
         };
     }
 
@@ -38,9 +40,9 @@ public class InventoryParser
     /// Parses both inventories and returns formatted text report.
     /// Uses ParseData() internally to avoid duplication.
     /// </summary>
-    public string ParseBothInventories(ItemCollection? personalChest, JToken? partyJson, RefResolver? resolver = null)
+    public string ParseBothInventories(ItemCollection? personalChest, JToken? partyJson)
     {
-        var data = ParseData(personalChest, partyJson, resolver);
+        var data = ParseData(personalChest, partyJson);
         return FormatInventory(data);
     }
 
@@ -125,11 +127,10 @@ public class InventoryParser
         return items;
     }
 
-    private List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> ParseItemsFromParty(JToken? partyJson, RefResolver? resolver)
+    private List<(string blueprint, int count, List<string>? enchantments, string? jsonType)> ParseItemsFromParty(JToken? partyJson)
     {
         var items = new List<(string blueprint, int count, List<string>? enchantments, string? jsonType)>();
         if (partyJson == null) return items;
-        resolver ??= new RefResolver(partyJson);
 
         int failedItems = 0;
         int sharedItems = 0;
@@ -140,10 +141,10 @@ public class InventoryParser
             var entityData = partyJson["m_EntityData"];
             if (entityData == null || !entityData.Any()) return items;
 
-            var firstEntity = resolver.Resolve(entityData.First);
-            var descriptor = resolver.Resolve(firstEntity?["Descriptor"]);
-            var inventory = resolver.Resolve(descriptor?["m_Inventory"]);
-            var itemsArray = resolver.Resolve(inventory?["m_Items"]);
+            var firstEntity = _resolver.Resolve(entityData.First);
+            var descriptor = _resolver.Resolve(firstEntity?["Descriptor"]);
+            var inventory = _resolver.Resolve(descriptor?["m_Inventory"]);
+            var itemsArray = _resolver.Resolve(inventory?["m_Items"]);
 
             if (itemsArray == null || !itemsArray.Any()) return items;
 
@@ -152,7 +153,7 @@ public class InventoryParser
             {
                 try
                 {
-                    if (resolver.Resolve(entry) is not JObject item) continue;
+                    if (_resolver.Resolve(entry) is not JObject item) continue;
 
                     var slotIndex = item["m_InventorySlotIndex"]?.Value<int>();
                     if (slotIndex == null || slotIndex < 0) continue;
@@ -168,16 +169,16 @@ public class InventoryParser
                         var enchantments = new List<string>();
                         try
                         {
-                            var enchantsToken = resolver.Resolve(item["m_Enchantments"]);
+                            var enchantsToken = _resolver.Resolve(item["m_Enchantments"]);
                             if (enchantsToken != null && enchantsToken.Type == JTokenType.Object)
                             {
-                                var factsArray = resolver.Resolve(enchantsToken["m_Facts"]);
+                                var factsArray = _resolver.Resolve(enchantsToken["m_Facts"]);
                                 
                                 if (factsArray != null && factsArray is JArray arr && arr.Any())
                                 {
                                     foreach (var fact in arr)
                                     {
-                                        var enchantBlueprint = resolver.Resolve(fact)?["Blueprint"]?.Value<string>();
+                                        var enchantBlueprint = _resolver.Resolve(fact)?["Blueprint"]?.Value<string>();
                                         if (!string.IsNullOrEmpty(enchantBlueprint))
                                         {
                                             var enchantName = _blueprintLookup.GetName(enchantBlueprint);

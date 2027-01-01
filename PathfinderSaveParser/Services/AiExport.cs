@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -25,6 +26,7 @@ public sealed class AiExport
 
     public static async Task<string> WriteAsync(string savePath, string outputDirectory)
     {
+        var modified = new DateTimeOffset(File.GetLastWriteTime(savePath));
         // Read from a copy, without locking the save, so the game can overwrite it at any time.
         using var copy = new MemoryStream();
         using (var file = new FileStream(savePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -35,7 +37,7 @@ public sealed class AiExport
         using var archive = new ZipArchive(copy, ZipArchiveMode.Read);
         var export = new AiExport(Read(archive, "player.json"), Read(archive, "party.json"), new BlueprintLookupService());
         var header = archive.GetEntry("header.json") == null ? null : Read(archive, "header.json");
-        var report = export.Build(Path.GetFileName(savePath), header, archive);
+        var report = export.Build(Path.GetFileName(savePath), modified, header, archive);
         var json = JsonConvert.SerializeObject(report, Formatting.None, new JsonSerializerSettings
         {
             NullValueHandling = NullValueHandling.Ignore,
@@ -71,7 +73,7 @@ public sealed class AiExport
         return JObject.Load(json);
     }
 
-    private object Build(string file, JObject? header, ZipArchive archive)
+    private object Build(string file, DateTimeOffset modified, JObject? header, ZipArchive archive)
     {
         var save = _player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
         // Only skips the formatted spell text; the structured spellbooks are always parsed.
@@ -106,6 +108,7 @@ public sealed class AiExport
             save = new
             {
                 file,
+                fileModifiedAt = modified.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
                 label = Text(header?["Name"]),
                 area = Text(header?["AreaNameOverride"]) ?? Name(_player["CurrentArea"]),
                 elapsedGameTime = Text(_player["GameTime"]),

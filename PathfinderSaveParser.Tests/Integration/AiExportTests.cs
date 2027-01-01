@@ -329,7 +329,10 @@ public class AiExportTests
             await Assert.ThrowsAsync<InvalidDataException>(watcher.CheckAsync);
             WriteSave("second.zks", start.AddMinutes(2));
             Assert.Equal(second, await watcher.CheckAsync());
-            Assert.Contains("second.zks", File.ReadAllText(Path.Combine(output, "Kingmaker-AI.json")));
+            var json = File.ReadAllText(Path.Combine(output, "Kingmaker-AI.json"));
+            Assert.Contains("second.zks", json);
+            var saved = new DateTimeOffset(start.AddMinutes(2)).ToLocalTime();
+            Assert.Contains($"\"fileModifiedAt\":\"{saved:yyyy-MM-ddTHH:mm:sszzz}\"", json);
         }
         finally
         {

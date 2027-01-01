@@ -475,7 +475,7 @@ class Program
                 var save = await watcher.CheckAsync();
                 if (save != null)
                 {
-                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Exported {Path.GetFileName(save)}");
+                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Exported {Path.GetFileName(save)} (saved {File.GetLastWriteTime(save):yyyy-MM-dd HH:mm:ss})");
                     // The idle loop rarely triggers a collection: without this, over 100 MB stay in use beside the game.
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
                 }

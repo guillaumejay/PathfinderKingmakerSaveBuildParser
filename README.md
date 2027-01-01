@@ -62,6 +62,7 @@ With a release binary, run `PathfinderSaveParser.exe --export-ai`.
 The command reads the newest Windows save by default. You can also pass a `.zks` file or a folder of saves after the flag.
 Add `--watch` to check for a new save every 2 minutes and refresh the export when there is one. Press Ctrl+C to stop.
 The only report created by this command is `Output/Kingmaker-AI.json`.
+`save.fileModifiedAt` gives the local date and time of the save file, to check how recent the export is.
 
 The export combines the journal, roster, character builds and spell availability, kingdom assignments and history,
 settlements and construction, inventory, and map data. Kingdom day numbers are relative to the kingdom calendar.

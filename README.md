@@ -73,12 +73,19 @@ calendar, event definitions and modifiers. They remain in `unknowns`, along with
 Claim costs and requirements are in `unknowns`.
 
 **Spoilers:** the export does not filter out story spoilers. `possibleSpoilers` names the sections
-that can reveal places you have not discovered yet, currently `kingdom.unclaimedRegions`. It is only a hint for the AI
+that can reveal things you have not discovered yet: `kingdom.unclaimedRegions`, `kingdom.events` (events with the
+`scheduled` status) and `areaLoot` (sources with `revealed: false`). It is only a hint for the AI
 reading the file, so tell it in your prompt whether you want spoilers, for example "do not reveal anything listed in
 `possibleSpoilers`".
 
-Names come from the bundled blueprint lookup, with IDs retained when a name cannot be resolved.
+Names come from the bundled blueprint lookup. When a name cannot be resolved, for example for modded content, most
+sections keep the ID. The inventory shows a shortened `Blueprint_` ID, and the equipment and known spells of a
+character build leave the entry out, so a slot that looks empty may hold an unknown item.
+For spontaneous casters, `savedSpontaneousSlots` gives the casts left at each spell level, starting at level 0.
+Use it rather than `spellSlotsPerDay`, which does not reliably separate remaining casts from the daily maximum.
+Difficulty settings are the raw values saved by the game, some of them numeric codes.
 The `areaLoot` section lists saved containers, corpses, and dropped loot in the current area's saved scenes.
+Corpses include dead units that still carry items.
 It distinguishes recorded contents, containers viewed with nothing left, and unknown contents.
 Hidden or inactive sources are marked separately. The save cannot establish whether unrecorded sources exist.
 Each character's `savedCombatStats` lists the saved base and permanent values and any saved persistent modifiers.

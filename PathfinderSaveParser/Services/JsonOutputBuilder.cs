@@ -110,7 +110,7 @@ public class JsonOutputBuilder
         return stat != null && stat.Rank >= req.minRank && stat.Value >= req.minValue;
     }
 
-    private string? FormatPositionName(string? position)
+    internal static string? FormatPositionName(string? position)
     {
         if (string.IsNullOrEmpty(position)) return position;
         if (position == "Spymaster") return "Minister";

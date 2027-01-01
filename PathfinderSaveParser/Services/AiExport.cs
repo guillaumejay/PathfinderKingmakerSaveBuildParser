@@ -69,9 +69,9 @@ public sealed class AiExport
         var save = _player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
         // Only skips the formatted spell text; the structured spellbooks are always parsed.
         var options = new ReportOptions { IncludeSpellcasting = false };
-        var mainCharacter = Text(Object(_player["m_MainCharacter"])?["m_UniqueId"]);
-        var builder = new JsonOutputBuilder(_names, _partyRefs, options, mainCharacter);
-        var characterParser = new EnhancedCharacterParser(_names, _partyRefs, options, mainCharacter);
+        var builder = new JsonOutputBuilder(_names, _partyRefs, options);
+        // Without a main character ID, the parser reports everyone's current alignment instead of the starting one.
+        var characterParser = new EnhancedCharacterParser(_names, _partyRefs, options);
         var kingdom = Object(_player["Kingdom"], _playerRefs);
         var map = Object(_player["m_GlobalMap"], _playerRefs);
         var position = Object(map?["PartyPosition"], _playerRefs);
@@ -116,7 +116,8 @@ public sealed class AiExport
                 name = Name(quest["Blueprint"]),
                 status = Text(quest["m_State"]),
                 objectives = Items(quest["PersistentObjectives"], _playerRefs)
-                    .Where(objective => Flag(objective["m_IsVisible"]) == true)
+                    // The game also flags objectives that have not been given yet as visible.
+                    .Where(objective => Flag(objective["m_IsVisible"]) == true && Text(objective["m_State"]) != "None")
                     .OrderBy(objective => Number(objective["Order"]))
                     .Select(objective => new
                     {
@@ -140,7 +141,9 @@ public sealed class AiExport
                 explored = builder.BuildExploredLocationsJson(save.GlobalMap)
             },
             // The export stays complete; the reader decides what to reveal to the player.
-            possibleSpoilers = kingdom == null ? null : new[] { "kingdom.unclaimedRegions" },
+            possibleSpoilers = kingdom == null
+                ? new[] { "areaLoot" }
+                : new[] { "kingdom.unclaimedRegions", "kingdom.events", "areaLoot" },
             unknowns = (kingdom == null ? [] : KingdomUnknowns).Concat(CommonUnknowns)
         };
     }
@@ -169,7 +172,8 @@ public sealed class AiExport
                 var sources = Items(state["m_EntityData"], resolver)
                     .SelectMany(entity => Items(entity["m_ComponentsData"], resolver)
                         .Where(component => Text(component["ComponentTypeName"]) == "LootComponent")
-                        .Select(component => LootSource(entity, component, resolver)))
+                        .Select(component => LootSource(entity, component, resolver))
+                        .Concat(UnitCorpse(entity, resolver) is { } corpse ? [corpse] : []))
                     .ToArray();
                 scenes.Add(new { name = Text(state["SceneName"]), sources });
             }
@@ -188,15 +192,8 @@ public sealed class AiExport
     {
         var data = Object(component["Data"], resolver);
         var inventory = resolver.Resolve(Object(data?["Loot"], resolver)?["m_Items"]) as JArray;
-        var items = Items(inventory, resolver).Where(item => Text(item["m_Blueprint"]) != null)
-            .Select(item => new
-            {
-                name = Name(item["m_Blueprint"]),
-                count = Number(item["m_Count"]),
-                identified = Flag(item["IsIdentified"])
-            }).ToArray();
+        var items = LootItems(Items(inventory, resolver));
         var viewed = Flag(data?["IsViewed"]);
-        var position = Object(entity["m_SavedPosition"], resolver);
         var unit = Name(data?["Unit"]);
         var dropped = Text(entity["$type"])?.Contains("DroppedLoot+", StringComparison.Ordinal) == true;
         return new
@@ -211,11 +208,46 @@ public sealed class AiExport
             inGame = Flag(entity["m_IsInGame"]),
             enabled = Flag(data?["Enabled"]),
             alreadyUnlocked = Flag(data?["AlreadyUnlocked"]),
-            position = position == null ? null : new { x = position["x"], y = position["y"], z = position["z"] },
+            position = Position(entity, resolver),
             items,
             unresolvedItems = inventory?.Count > items.Length ? inventory.Count - items.Length : (int?)null
         };
     }
+
+    // Dead units keep their loot in their own inventory until it is taken.
+    private object? UnitCorpse(JObject entity, RefResolver resolver)
+    {
+        var descriptor = Object(entity["Descriptor"], resolver);
+        if (Text(Object(descriptor?["State"], resolver)?["LifeState"]) != "Dead") return null;
+
+        // Natural weapons such as claws and bites have no inventory slot.
+        var items = LootItems(Items(Object(descriptor?["m_Inventory"], resolver)?["m_Items"], resolver)
+            .Where(item => Number(item["m_InventorySlotIndex"]) >= 0));
+        return items.Length == 0 ? null : new
+        {
+            id = Text(entity["UniqueId"]),
+            kind = "corpse",
+            unit = Name(descriptor?["Blueprint"]),
+            state = "itemsRecorded",
+            revealed = Flag(entity["m_IsRevealed"]),
+            inGame = Flag(entity["m_IsInGame"]),
+            position = Position(entity, resolver),
+            items
+        };
+    }
+
+    private object[] LootItems(IEnumerable<JObject> items) => items
+        .Where(item => Text(item["m_Blueprint"]) != null)
+        .Select(item => new
+        {
+            name = Name(item["m_Blueprint"]),
+            count = Number(item["m_Count"]),
+            identified = Flag(item["IsIdentified"])
+        }).ToArray();
+
+    private static object? Position(JObject entity, RefResolver resolver) =>
+        Object(entity["m_SavedPosition"], resolver) is { } position
+            ? new { x = position["x"], y = position["y"], z = position["z"] } : null;
 
     private object BuildKingdom(JObject kingdom, PlayerSaveFile save, JsonOutputBuilder builder)
     {
@@ -234,7 +266,7 @@ public sealed class AiExport
             return new
             {
                 type = Text(task["$type"])?.Split(',')[0].Split('.').Last(),
-                advisorPosition = position,
+                advisorPosition = JsonOutputBuilder.FormatPositionName(position),
                 started = Flag(task["IsStarted"]),
                 startedOnDay = Flag(task["IsStarted"]) == true ? Number(task["StartedOn"]) : null,
                 region = Name(Object(task["Region"], _playerRefs)?["Blueprint"]),
@@ -270,13 +302,18 @@ public sealed class AiExport
                     };
                 }),
             otherTasks = eventTasks[null].Select(Task),
-            history = Items(kingdom["EventHistory"], _playerRefs).Select(entry => new
+            // Neither list is complete: rolled events may only be in FinishedEvents. Shared entries are the same object.
+            history = Items(kingdom["EventHistory"], _playerRefs)
+                .Concat(Items(kingdom["FinishedEvents"], _playerRefs))
+                .Distinct()
+                .OrderBy(entry => Number(entry["TriggeredOn"]))
+                .Select(entry => new
             {
                 name = Name(entry["Event"]),
                 type = Text(entry["Type"]),
                 triggeredOnDay = Number(entry["TriggeredOn"]),
                 daysToResolve = Number(entry["SolvedInDays"]),
-                advisorPosition = Text(entry["SolverLeader"]),
+                advisorPosition = JsonOutputBuilder.FormatPositionName(Text(entry["SolverLeader"])),
                 ignored = Flag(entry["WasIgnored"]),
                 difficulty = Number(entry["DC"]),
                 roll = Number(entry["Roll"]),
@@ -298,8 +335,7 @@ public sealed class AiExport
                         level = Text(settlement?["Level"]),
                         freeSlots = Number(settlement?["m_SlotsLeft"]),
                         buildings = Buildings(settlement),
-                        artisans = settlement == null ? null
-                            : builder.BuildArtisansJson(regions[Text(region["Blueprint"])].FirstOrDefault()?.Artisans)
+                        artisans = builder.BuildArtisansJson(regions[Text(region["Blueprint"])].FirstOrDefault()?.Artisans)
                     };
                 }),
             unclaimedRegions = Items(kingdom["Regions"], _playerRefs)
@@ -401,10 +437,20 @@ public sealed class AiExport
                                 available = Flag(slot["Available"])
                             };
                         }),
-                    savedSpontaneousSlots = book["m_SpontaneousSlots"] is JArray slots &&
-                        slots.Any(slot => Number(slot) > 0) ? slots : null
+                    savedSpontaneousSlots = SpontaneousSlots(book)
                 })
         };
+    }
+
+    // Remaining casts per spell level. When all are spent, the book is recognized by its empty memorized slots.
+    private JArray? SpontaneousSlots(JObject book)
+    {
+        if (book["m_SpontaneousSlots"] is not JArray slots) return null;
+        if (slots.Any(slot => Number(slot) > 0)) return slots;
+
+        var memorized = (book["m_MemorizedSpells"] as JArray ?? new JArray())
+            .SelectMany(level => Items(level, _partyRefs)).ToArray();
+        return memorized.Length > 0 && memorized.All(slot => Object(slot["Spell"], _partyRefs) == null) ? slots : null;
     }
 
     private Dictionary<string, object>? SavedCombatStats(JObject? stats)
@@ -481,8 +527,8 @@ public sealed class AiExport
 
     private static readonly HashSet<string?> DifficultySettings =
     [
-        "GameDifficulty", "DeathDoor", "TrueDeath", "RemoveNegativeEffectsOnRest", "DamageToParty",
-        "CritsOnParty", "AutoLevelup", "StatsAdjustmentsType", "EnemyDifficulty", "EncumbranceSlowdown",
+        "GameDifficulty", "DeathDoor", "DeadCompanionsRiseAfterCombat", "RemoveNegativeEffectsOnRest", "DamageToParty",
+        "CriticalHits", "AutoLevelup", "StatsAdjustments", "EnemyDifficulty", "EncumbranceSlowdown",
         "RespecAllowed", "KingdomDifficulty", "EternalKingdom"
     ];
 }

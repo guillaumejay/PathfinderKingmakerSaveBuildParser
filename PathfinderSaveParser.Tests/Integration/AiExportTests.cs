@@ -222,6 +222,89 @@ public class AiExportTests
         Assert.Contains("finalCombatStats", report["unknowns"]!.Values<string>());
     }
 
+    [Fact]
+    public async Task ExportsOnlyReceivedObjectivesAndTheActualDifficultyKeys()
+    {
+        var report = await ExportAsync("""
+            {"m_QuestBook":{"PersistentQuests":[{"Blueprint":"quest001","m_State":"Started","PersistentObjectives":[
+               {"Blueprint":"given001","m_State":"Started","m_IsVisible":true},
+               {"Blueprint":"future01","m_State":"None","m_IsVisible":true},
+               {"Blueprint":"hidden01","m_State":"Started","m_IsVisible":false}]}]},
+             "UISettings":{"SettingsList":[
+               {"Key":"CriticalHits","Value":"1"},{"Key":"StatsAdjustments","Value":"2"},
+               {"Key":"DeadCompanionsRiseAfterCombat","Value":"False"},{"Key":"ShowEnemyHP","Value":"1"}]}}
+            """, "{}");
+
+        Assert.Equal(["given001"], report.SelectTokens("quests[0].objectives[*].name").Values<string>());
+        Assert.Equal(["CriticalHits", "StatsAdjustments", "DeadCompanionsRiseAfterCombat"],
+            report.SelectTokens("save.difficulty.settings[*].key").Values<string>());
+        Assert.Equal(["areaLoot"], report["possibleSpoilers"]!.Values<string>());
+    }
+
+    [Fact]
+    public async Task MergesKingdomHistoryAndKeepsArtisansWithoutSettlement()
+    {
+        var report = await ExportAsync("""
+            {"Kingdom":{
+              "EventHistory":[{"$id":"shared","Event":"shared001","TriggeredOn":5,"SolverLeader":"Spymaster"}],
+              "FinishedEvents":[{"Event":"bandits1","TriggeredOn":3,"Margin":-2,"SolverLeader":"GrandDiplomat",
+                "TotalChanges":{"BPOneTime":-50}},{"$ref":"shared"}],
+              "Leaders":[{"Type":"Spymaster","AssignedTask":{"IsStarted":true}}],
+              "Regions":[{"Blueprint":"region001","IsClaimed":true,"Settlement":null,
+                "Artisans":[{"Blueprint":"artisan001"}]}]}}
+            """, "{}");
+
+        Assert.Equal(["bandits1", "shared001"], report.SelectTokens("kingdom.history[*].name").Values<string>());
+        Assert.Equal(-50, report.SelectToken("kingdom.history[0].buildPointsChange")?.Value<int>());
+        Assert.Equal(["Grand Diplomat", "Minister"],
+            report.SelectTokens("kingdom.history[*].advisorPosition").Values<string>());
+        Assert.Equal("Minister", report.SelectToken("kingdom.otherTasks[0].advisorPosition")?.Value<string>());
+        Assert.Equal("Minister", report.SelectToken("kingdom.stats.advisors[0].position")?.Value<string>());
+        Assert.Single((JArray)report.SelectToken("kingdom.settlements[0].artisans")!);
+        Assert.Contains("kingdom.events", report["possibleSpoilers"]!.Values<string>());
+    }
+
+    [Fact]
+    public async Task ExportsCurrentAlignmentAndSpentSpontaneousSlots()
+    {
+        var report = await ExportAsync("""
+            {"m_MainCharacter":{"m_UniqueId":"hero"},"PartyCharacters":[{"m_UniqueId":"hero"}]}
+            """, """
+            {"m_EntityData":[{"UniqueId":"hero","Descriptor":{"Progression":{},
+              "Alignment":{"m_History":[{"Direction":"LawfulNeutral"},{"Direction":"LawfulGood"}]},
+              "m_Spellbooks":[
+                {"Value":{"Blueprint":"sorcerer1","m_SpontaneousSlots":[0,0],"m_MemorizedSpells":[[],[{"Index":0,"Spell":null}]]}},
+                {"Value":{"Blueprint":"cleric001","m_SpontaneousSlots":[0,0],
+                  "m_MemorizedSpells":[[],[{"Index":0,"Spell":{"Blueprint":"spell001"}}]]}}]}}]}
+            """);
+
+        Assert.Equal("Lawful Good", report.SelectToken("characters[0].build.alignment")?.Value<string>());
+        Assert.Equal([0, 0], report.SelectToken("characters[0].spellAvailability[0].savedSpontaneousSlots")!.Values<int>());
+        Assert.Null(report.SelectToken("characters[0].spellAvailability[1].savedSpontaneousSlots"));
+    }
+
+    [Fact]
+    public async Task ExportsLootLeftOnDeadUnitsWithoutNaturalWeapons()
+    {
+        const string area = "973dacf5a7642a04183f0f10539ce093";
+        var report = await ExportAsync($$"""{"CurrentArea":"{{area}}"}""", "{}", ($"{area}.json", """
+            {"m_MainState":{"m_EntityData":[
+              {"UniqueId":"dead","m_IsInGame":true,"Descriptor":{"Blueprint":"wolf0001","State":{"LifeState":"Dead"},
+                "m_Inventory":{"m_Items":[{"m_Blueprint":"pelt0001","m_Count":1,"m_InventorySlotIndex":0},
+                  {"m_Blueprint":"bite0001","m_Count":1,"m_InventorySlotIndex":-1}]}}},
+              {"UniqueId":"bare","Descriptor":{"State":{"LifeState":"Dead"},
+                "m_Inventory":{"m_Items":[{"m_Blueprint":"bite0001","m_InventorySlotIndex":-1}]}}},
+              {"UniqueId":"alive","Descriptor":{"State":{"LifeState":"Conscious"},
+                "m_Inventory":{"m_Items":[{"m_Blueprint":"sword001","m_InventorySlotIndex":0}]}}}
+            ]}}
+            """));
+
+        var source = Assert.Single((JArray)report.SelectToken("areaLoot.scenes[0].sources")!);
+        Assert.Equal("corpse", source.Value<string>("kind"));
+        Assert.Equal("wolf0001", source.Value<string>("unit"));
+        Assert.Equal(["pelt0001"], source.SelectTokens("items[*].name").Values<string>());
+    }
+
     private static async Task<JObject> ExportAsync(string player, string party, params (string Name, string Json)[] entries)
     {
         var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");

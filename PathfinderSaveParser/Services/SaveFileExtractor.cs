@@ -51,6 +51,15 @@ public class SaveFileExtractor
         }
     }
 
+    /// <summary>
+    /// Returns the newest save of a folder, or the save itself; null when there is no .zks file.
+    /// </summary>
+    public static string? ResolveSave(string source)
+    {
+        var save = Directory.Exists(source) ? FindLatestSaveFile(source) : source;
+        return File.Exists(save) && Path.GetExtension(save).Equals(".zks", StringComparison.OrdinalIgnoreCase) ? save : null;
+    }
+
     public static string? FindLatestSaveFile(string saveGamesFolder)
     {
         try

@@ -8,8 +8,8 @@ public sealed class AiExportWatcher(string source, string outputDirectory)
     /// <summary>Returns the exported save, or null when there is nothing new.</summary>
     public async Task<string?> CheckAsync()
     {
-        var save = Directory.Exists(source) ? SaveFileExtractor.FindLatestSaveFile(source) : source;
-        if (save == null || !File.Exists(save))
+        var save = SaveFileExtractor.ResolveSave(source);
+        if (save == null)
             return null;
 
         var current = (save, File.GetLastWriteTimeUtc(save));

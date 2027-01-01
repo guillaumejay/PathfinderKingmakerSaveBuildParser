@@ -340,11 +340,7 @@ public class AiExportTests
         {
             var path = Path.Combine(folder, name);
             File.Delete(path);
-            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
-            {
-                Add(zip, "player.json", "{}");
-                Add(zip, "party.json", "{}");
-            }
+            CreateSave(path, "{}", "{}");
             File.SetLastWriteTimeUtc(path, modified);
             return path;
         }
@@ -356,13 +352,7 @@ public class AiExportTests
         try
         {
             var save = Path.Combine(directory.FullName, "test.zks");
-            using (var zip = ZipFile.Open(save, ZipArchiveMode.Create))
-            {
-                Add(zip, "player.json", player);
-                Add(zip, "party.json", party);
-                foreach (var (name, content) in entries)
-                    Add(zip, name, content);
-            }
+            CreateSave(save, player, party, entries);
             var output = Path.Combine(directory.FullName, "Output");
             var path = await AiExport.WriteAsync(save, output);
             var json = await File.ReadAllTextAsync(path);
@@ -375,6 +365,15 @@ public class AiExportTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private static void CreateSave(string path, string player, string party, params (string Name, string Json)[] entries)
+    {
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        Add(zip, "player.json", player);
+        Add(zip, "party.json", party);
+        foreach (var (name, content) in entries)
+            Add(zip, name, content);
     }
 
     private static void Add(ZipArchive zip, string name, string json)

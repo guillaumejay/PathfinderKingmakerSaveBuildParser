@@ -43,10 +43,8 @@ class Program
                     return;
                 }
 
-                var archive = Directory.Exists(source) ? SaveFileExtractor.FindLatestSaveFile(source) : source;
-                if (archive == null || !File.Exists(archive) || !Path.GetExtension(archive).Equals(".zks", StringComparison.OrdinalIgnoreCase))
-                    throw new FileNotFoundException($"No .zks save found at {source}.");
-
+                var archive = SaveFileExtractor.ResolveSave(source)
+                    ?? throw new FileNotFoundException($"No .zks save found at {source}.");
                 var report = await AiExport.WriteAsync(archive, outputFolder);
                 Console.WriteLine($"AI export saved to: {report}");
                 return;
@@ -463,8 +461,9 @@ class Program
 
     private static async Task WatchAsync(string source, string outputFolder)
     {
-        if (!Directory.Exists(source) && !File.Exists(source))
-            throw new FileNotFoundException($"No save or save folder found at {source}.");
+        // An empty folder is fine: the first save may come later.
+        if (!Directory.Exists(source) && SaveFileExtractor.ResolveSave(source) == null)
+            throw new FileNotFoundException($"No .zks save or save folder found at {source}.");
 
         Console.WriteLine($"Checking {source} every 2 minutes. Press Ctrl+C to stop.");
         var watcher = new AiExportWatcher(source, outputFolder);
@@ -475,7 +474,11 @@ class Program
             {
                 var save = await watcher.CheckAsync();
                 if (save != null)
+                {
                     Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Exported {Path.GetFileName(save)}");
+                    // The idle loop rarely triggers a collection: without this, over 100 MB stay in use beside the game.
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                }
             }
             catch (Exception ex)
             {

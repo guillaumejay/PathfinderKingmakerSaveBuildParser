@@ -136,7 +136,44 @@ public class AiExportTests
         Assert.Equal(32, report.SelectToken("kingdom.stats.kingdomDays")?.Value<int>());
     }
 
-    private static async Task<JObject> ExportAsync(string player, string party)
+    [Fact]
+    public async Task ExportsOnlyCurrentAreaLootAndDistinguishesUnviewedFromEmpty()
+    {
+        const string area = "973dacf5a7642a04183f0f10539ce093";
+        const string main = """
+            {"m_MainState":{"SceneName":"Main","m_EntityData":[
+              {"UniqueId":"chest","m_IsInGame":true,"m_IsRevealed":true,"m_ComponentsData":[
+                {"ComponentTypeName":"LootComponent","Data":{"IsViewed":true,"Loot":{"m_Items":[]},
+                 "m_KnownItems":[{"Key":"olditem01","Value":2}]}}
+              ]},
+              {"UniqueId":"cache","m_IsInGame":true,"m_IsRevealed":false,"m_ComponentsData":[
+                {"ComponentTypeName":"LootComponent","Data":{"IsViewed":false,"Loot":{"m_Items":[]}}}
+              ]}
+            ]}}
+            """;
+        const string extra = """
+            {"SceneName":"Extra","m_EntityData":[
+              {"UniqueId":"corpse","$type":"Kingmaker.View.MapObjects.DroppedLoot+EntityData, Assembly-CSharp",
+               "m_ComponentsData":[{"ComponentTypeName":"LootComponent","Data":{"Unit":"enemy001",
+                "Loot":{"m_Items":[{"$ref":"item"}]}}}]}
+            ],"item":{"$id":"item","m_Blueprint":"usable001","m_Count":3}}
+            """;
+        var report = await ExportAsync($$"""{"CurrentArea":"{{area}}"}""", "{}",
+            ($"{area}.json", main), ($"{area}extra.json", extra), ("other.json", main));
+
+        var scenes = (JArray)report.SelectToken("areaLoot.scenes")!;
+        Assert.Equal(2, scenes.Count);
+        Assert.Equal("emptyAfterViewing", scenes[0].SelectToken("sources[0].state")?.Value<string>());
+        Assert.Empty((JArray)scenes[0].SelectToken("sources[0].items")!);
+        Assert.Equal("unknown", scenes[0].SelectToken("sources[1].state")?.Value<string>());
+        Assert.Equal(false, scenes[0].SelectToken("sources[1].revealed")?.Value<bool>());
+        Assert.Equal("corpse", scenes[1].SelectToken("sources[0].kind")?.Value<string>());
+        Assert.Equal("itemsRecorded", scenes[1].SelectToken("sources[0].state")?.Value<string>());
+        Assert.Equal(3, scenes[1].SelectToken("sources[0].items[0].count")?.Value<int>());
+        Assert.Contains("unrecordedAreaLoot", report["unknowns"]!.Values<string>());
+    }
+
+    private static async Task<JObject> ExportAsync(string player, string party, params (string Name, string Json)[] entries)
     {
         var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");
         try
@@ -146,6 +183,8 @@ public class AiExportTests
             {
                 Add(zip, "player.json", player);
                 Add(zip, "party.json", party);
+                foreach (var (name, content) in entries)
+                    Add(zip, name, content);
             }
             var output = Path.Combine(directory.FullName, "Output");
             var path = await AiExport.WriteAsync(save, output);

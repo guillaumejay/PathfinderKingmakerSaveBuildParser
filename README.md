@@ -70,6 +70,9 @@ Kingdom cards are marked as `scheduled`, `pending`, or `inProgress`. Scheduled a
 dates are separate from acceptance deadlines and completion dates. The game calculates those deadlines from its
 calendar, event definitions and modifiers. They remain in `unknowns`, along with final combat stats.
 Names come from the bundled blueprint lookup, with IDs retained when a name cannot be resolved.
+The `areaLoot` section lists saved containers, corpses, and dropped loot in the current area's saved scenes.
+It distinguishes recorded contents, containers viewed with nothing left, and unknown contents.
+Hidden or inactive sources are marked separately. The save cannot establish whether unrecorded sources exist.
 
 ### Option A: Prebuilt release (no .NET required)
 

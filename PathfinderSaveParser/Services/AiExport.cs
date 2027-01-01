@@ -28,7 +28,7 @@ public sealed class AiExport
         using var archive = ZipFile.OpenRead(savePath);
         var export = new AiExport(Read(archive, "player.json"), Read(archive, "party.json"), new BlueprintLookupService());
         var header = archive.GetEntry("header.json") == null ? null : Read(archive, "header.json");
-        var report = export.Build(Path.GetFileName(savePath), header);
+        var report = export.Build(Path.GetFileName(savePath), header, archive);
         var json = JsonConvert.SerializeObject(report, Formatting.None, new JsonSerializerSettings
         {
             NullValueHandling = NullValueHandling.Ignore,
@@ -53,13 +53,18 @@ public sealed class AiExport
     private static JObject Read(ZipArchive archive, string name)
     {
         var entry = archive.GetEntry(name) ?? throw new InvalidDataException($"Missing {name} in the save.");
+        return Read(entry);
+    }
+
+    private static JObject Read(ZipArchiveEntry entry)
+    {
         using var stream = entry.Open();
         using var reader = new StreamReader(stream);
         using var json = new JsonTextReader(reader) { DateParseHandling = DateParseHandling.None };
         return JObject.Load(json);
     }
 
-    private object Build(string file, JObject? header)
+    private object Build(string file, JObject? header, ZipArchive archive)
     {
         var save = player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
         var options = new ReportOptions { IncludeAllWeaponSets = true, ShowEmptySlots = false };
@@ -125,6 +130,7 @@ public sealed class AiExport
             unresolvedPartyMembers = active.Concat(remote).Concat(detached).Distinct().Where(id => !characterIds.Contains(id)),
             characters,
             inventory = builder.BuildInventoryJson(save.SharedStash, party),
+            areaLoot = BuildAreaLoot(archive, Text(player["CurrentArea"]) ?? Text(header?["Area"])),
             map = new
             {
                 lastLocation = MapLocation(map, map?["LastLocation"]),
@@ -134,9 +140,83 @@ public sealed class AiExport
                 explored = builder.BuildExploredLocationsJson(save.GlobalMap)
             },
             unknowns = kingdom == null
-                ? new[] { "finalCombatStats", "localizedNames" }
-                : new[] { "eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn", "finalCombatStats", "localizedNames" }
+                ? new[] { "finalCombatStats", "localizedNames", "unrecordedAreaLoot" }
+                : new[] { "eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn", "finalCombatStats", "localizedNames", "unrecordedAreaLoot" }
         };
+    }
+
+    private object? BuildAreaLoot(ZipArchive archive, string? area)
+    {
+        if (!Guid.TryParseExact(area, "N", out _)) return null;
+
+        var scenes = new List<object>();
+        var unreadableScenes = 0;
+        foreach (var entry in archive.Entries.Where(entry =>
+            entry.FullName.StartsWith(area!, StringComparison.OrdinalIgnoreCase) &&
+            entry.FullName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                var scene = Read(entry);
+                var resolver = new RefResolver(scene);
+                var state = Object(scene["m_MainState"], resolver) ?? scene;
+                if (resolver.Resolve(state["m_EntityData"]) is not JArray)
+                {
+                    unreadableScenes++;
+                    continue;
+                }
+
+                var sources = new List<object>();
+                foreach (var entity in Items(state["m_EntityData"], resolver))
+                {
+                    foreach (var component in Items(entity["m_ComponentsData"], resolver))
+                    {
+                        if (Text(component["ComponentTypeName"]) != "LootComponent") continue;
+                        var data = Object(component["Data"], resolver);
+                        var loot = Object(data?["Loot"], resolver);
+                        var inventory = resolver.Resolve(loot?["m_Items"]) as JArray;
+                        var items = Items(inventory, resolver).Where(item => Text(item["m_Blueprint"]) != null)
+                            .Select(item => new
+                            {
+                                name = Name(item["m_Blueprint"]),
+                                count = Number(item["m_Count"]),
+                                identified = Flag(item["IsIdentified"])
+                            }).ToArray();
+                        var viewed = Flag(data?["IsViewed"]);
+                        var position = Object(entity["m_SavedPosition"], resolver);
+                        var unit = Name(data?["Unit"]);
+                        var dropped = Text(entity["$type"])?.Contains("DroppedLoot+", StringComparison.Ordinal) == true;
+                        sources.Add(new
+                        {
+                            id = Text(entity["UniqueId"]),
+                            kind = dropped ? (unit == null ? "droppedLoot" : "corpse") : "container",
+                            unit,
+                            state = items.Length > 0 ? "itemsRecorded" :
+                                inventory?.Count == 0 && viewed == true ? "emptyAfterViewing" : "unknown",
+                            viewed,
+                            revealed = Flag(entity["m_IsRevealed"]),
+                            inGame = Flag(entity["m_IsInGame"]),
+                            enabled = Flag(data?["Enabled"]),
+                            alreadyUnlocked = Flag(data?["AlreadyUnlocked"]),
+                            position = position == null ? null : new { x = position["x"], y = position["y"], z = position["z"] },
+                            items,
+                            unresolvedItems = inventory is { Count: var count } && count > items.Length
+                                ? count - items.Length : (int?)null
+                        });
+                    }
+                }
+
+                scenes.Add(new { name = Text(state["SceneName"]), sources });
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                unreadableScenes++;
+                Console.Error.WriteLine($"Warning: Could not read area loot from {entry.FullName}: {ex.Message}");
+            }
+        }
+
+        // shortcut: the save only contains initialized loot sources, use game definitions to audit unrecorded caches.
+        return new { area, scenes, unreadableScenes };
     }
 
     private object BuildKingdom(JObject kingdom, PlayerSaveFile save, JsonOutputBuilder builder)

@@ -36,7 +36,7 @@ public sealed class AiExport
         });
 
         Directory.CreateDirectory(outputDirectory);
-        var destination = Path.Combine(outputDirectory, "Kingmaker-IA.json");
+        var destination = Path.Combine(outputDirectory, "Kingmaker-AI.json");
         var temporary = Path.Combine(outputDirectory, $".{Guid.NewGuid():N}.tmp");
         try
         {

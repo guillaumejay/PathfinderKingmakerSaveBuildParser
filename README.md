@@ -57,10 +57,10 @@ This project is **complete**. Version **1.17.1** is the final release and no fur
 
 ### Compact AI export
 
-Run `dotnet run --project PathfinderSaveParser -- --export-ia` from the repository root.
-With a release binary, run `PathfinderSaveParser.exe --export-ia`.
+Run `dotnet run --project PathfinderSaveParser -- --export-ai` from the repository root.
+With a release binary, run `PathfinderSaveParser.exe --export-ai`.
 The command reads the newest Windows save by default. You can also pass a `.zks` file or a folder of saves after the flag.
-The only report created by this command is `Output/Kingmaker-IA.json`.
+The only report created by this command is `Output/Kingmaker-AI.json`.
 
 The export combines the journal, roster, character builds and spell availability, kingdom assignments and history,
 settlements and construction, inventory, and map data. Kingdom day numbers are relative to the kingdom calendar.

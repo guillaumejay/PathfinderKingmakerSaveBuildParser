@@ -15,8 +15,8 @@ class Program
         Console.WriteLine("=== Pathfinder: Kingmaker Save File Parser ===");
         Console.WriteLine();
 
-        const string exportIaFlag = "--export-ia";
-        var exportIa = args.Contains(exportIaFlag, StringComparer.OrdinalIgnoreCase);
+        const string exportAiFlag = "--export-ai";
+        var exportAi = args.Contains(exportAiFlag, StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -26,11 +26,11 @@ class Program
                 .AddJsonFile("appsettings.json", optional: true)
                 .Build();
 
-            if (exportIa)
+            if (exportAi)
             {
-                var inputs = args.Where(arg => !arg.Equals(exportIaFlag, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var inputs = args.Where(arg => !arg.Equals(exportAiFlag, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (inputs.Length > 1)
-                    throw new ArgumentException("Usage: PathfinderSaveParser --export-ia [save.zks or save folder]");
+                    throw new ArgumentException("Usage: PathfinderSaveParser --export-ai [save.zks or save folder]");
 
                 var source = inputs.SingleOrDefault() ?? Environment.ExpandEnvironmentVariables(
                     config["PathfinderSaveLocation"] ?? @"%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games");
@@ -443,7 +443,7 @@ class Program
         }
         catch (Exception ex)
         {
-            if (exportIa)
+            if (exportAi)
                 Environment.ExitCode = 1;
             Console.WriteLine($"Error: {ex.Message}");
             Console.WriteLine();

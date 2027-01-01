@@ -69,6 +69,14 @@ is marked with `buildIncomplete: true` while the rest of the report is exported.
 Kingdom cards are marked as `scheduled`, `pending`, or `inProgress`. Scheduled appearance dates and task start
 dates are separate from acceptance deadlines and completion dates. The game calculates those deadlines from its
 calendar, event definitions and modifiers. They remain in `unknowns`, along with final combat stats.
+`kingdom.unclaimedRegions` lists the regions you have not claimed, with their artisans and any saved settlement.
+Claim costs and requirements are in `unknowns`.
+
+**Spoilers:** the export does not filter out story spoilers. `possibleSpoilers` names the sections
+that can reveal places you have not discovered yet, currently `kingdom.unclaimedRegions`. It is only a hint for the AI
+reading the file, so tell it in your prompt whether you want spoilers, for example "do not reveal anything listed in
+`possibleSpoilers`".
+
 Names come from the bundled blueprint lookup, with IDs retained when a name cannot be resolved.
 The `areaLoot` section lists saved containers, corpses, and dropped loot in the current area's saved scenes.
 It distinguishes recorded contents, containers viewed with nothing left, and unknown contents.

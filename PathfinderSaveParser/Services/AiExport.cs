@@ -139,6 +139,8 @@ public sealed class AiExport
                 edgePosition = Text(position?["Edge"]) == null ? null : position?["EdgePosition"]?.Value<double?>(),
                 explored = builder.BuildExploredLocationsJson(save.GlobalMap)
             },
+            // The export stays complete; the reader decides what to reveal to the player.
+            possibleSpoilers = kingdom == null ? null : new[] { "kingdom.unclaimedRegions" },
             unknowns = (kingdom == null ? [] : KingdomUnknowns).Concat(CommonUnknowns)
         };
     }
@@ -295,20 +297,43 @@ public sealed class AiExport
                         capital = Text(region["Blueprint"]) == CapitalRegionId,
                         level = Text(settlement?["Level"]),
                         freeSlots = Number(settlement?["m_SlotsLeft"]),
-                        buildings = Items(Object(settlement?["m_Buildings"], _playerRefs)?["m_Facts"], _playerRefs)
-                            .Select(building => new
-                            {
-                                name = Name(building["Blueprint"]),
-                                finished = Flag(building["IsFinished"]),
-                                finishOnDay = Number(building["FinishedOn"]),
-                                disabled = Flag(building["IsDisabled"])
-                            }),
+                        buildings = Buildings(settlement),
                         artisans = settlement == null ? null
                             : builder.BuildArtisansJson(regions[Text(region["Blueprint"])].FirstOrDefault()?.Artisans)
+                    };
+                }),
+            unclaimedRegions = Items(kingdom["Regions"], _playerRefs)
+                .Where(region => Flag(region["IsClaimed"]) == false)
+                .Select(region =>
+                {
+                    var settlement = Object(region["Settlement"], _playerRefs);
+                    var artisans = Items(region["Artisans"], _playerRefs)
+                        .Select(artisan => Name(artisan["Blueprint"])).OfType<string>().ToArray();
+                    return new
+                    {
+                        region = Name(region["Blueprint"]),
+                        artisans = artisans.Length > 0 ? artisans : null,
+                        settlement = settlement == null ? null : new
+                        {
+                            name = Text(settlement["Name"]),
+                            level = Text(settlement["Level"]),
+                            freeSlots = Number(settlement["m_SlotsLeft"]),
+                            buildings = Buildings(settlement)
+                        }
                     };
                 })
         };
     }
+
+    private IEnumerable<object> Buildings(JObject? settlement) =>
+        Items(Object(settlement?["m_Buildings"], _playerRefs)?["m_Facts"], _playerRefs)
+            .Select(building => new
+            {
+                name = Name(building["Blueprint"]),
+                finished = Flag(building["IsFinished"]),
+                finishOnDay = Number(building["FinishedOn"]),
+                disabled = Flag(building["IsDisabled"])
+            });
 
     private object? Character(JObject unit, EnhancedCharacterParser parser, string? roster)
     {
@@ -440,7 +465,10 @@ public sealed class AiExport
 
     private const string CapitalRegionId = "caacbcf9f6d6561459f526e584ded703";
 
-    private static readonly string[] KingdomUnknowns = ["eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn"];
+    private static readonly string[] KingdomUnknowns =
+    [
+        "eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn", "claimCosts", "claimRequirements"
+    ];
     private static readonly string[] CommonUnknowns = ["finalCombatStats", "localizedNames", "unrecordedAreaLoot"];
 
     private static readonly string[] CombatStatKeys =

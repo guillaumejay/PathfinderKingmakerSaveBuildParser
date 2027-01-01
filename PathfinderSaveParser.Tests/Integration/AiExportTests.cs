@@ -48,6 +48,32 @@ public class AiExportTests
         Assert.Contains("eventDeadlines", report["unknowns"]!.Values<string>());
     }
 
+    [Fact]
+    public async Task ListsUnclaimedRegionsAndFlagsThemAsPossibleSpoilers()
+    {
+        var report = await ExportAsync("""
+                    {"Kingdom":{"Regions":[
+                      {"Blueprint":"claimed001","IsClaimed":true},
+                      {"Blueprint":"region001","IsClaimed":false,
+                        "Settlement":{"Name":"Hidden town"},
+                        "Artisans":[{"$ref":"smith"},{"$id":"smith","Blueprint":"artisan001"}]},
+                      {"Blueprint":"region002","IsClaimed":false,"Settlement":null,"Artisans":[]},
+                      {"Blueprint":"region003"}
+                    ]}}
+                    """, """{"m_EntityData":[]}""");
+
+        var unclaimed = (JArray)report.SelectToken("kingdom.unclaimedRegions")!;
+        Assert.Equal(["region001", "region002"], unclaimed.Select(region => region.Value<string>("region")));
+        Assert.Equal(["artisan001", "artisan001"], unclaimed[0]["artisans"]!.Values<string>());
+        Assert.Null(unclaimed[1]["artisans"]);
+        Assert.Equal("Hidden town", unclaimed[0].SelectToken("settlement.name")?.Value<string>());
+        Assert.Null(unclaimed[1]["settlement"]);
+        Assert.Contains("kingdom.unclaimedRegions", report["possibleSpoilers"]!.Values<string>());
+        Assert.Equal("claimed001", Assert.Single((JArray)report.SelectToken("kingdom.settlements")!).Value<string>("region"));
+        Assert.Contains("claimCosts", report["unknowns"]!.Values<string>());
+        Assert.Contains("claimRequirements", report["unknowns"]!.Values<string>());
+    }
+
     [Theory]
     [InlineData(true, "scheduledForDay", "appearedOnDay", 38)]
     [InlineData(false, "appearedOnDay", "scheduledForDay", 24)]

@@ -83,6 +83,10 @@ reading the file, so tell it in your prompt whether you want spoilers, for examp
 Names come from the bundled blueprint lookup. When a name cannot be resolved, for example for modded content, most
 sections keep the ID. The inventory shows a shortened `Blueprint_` ID, and the equipment and known spells of a
 character build leave the entry out, so a slot that looks empty may hold an unknown item.
+`spellNames.names` maps the spell names used in the export to the ones the game displays, for the spells found in the save.
+The language is the one currently set in the game on this PC (`spellNames.language`), since saves do not record it, or
+English when it cannot be read. Names come from the bundled `spell_names.json`, which covers the game's spell lists
+in its six languages. Other names are not localized.
 For spontaneous casters, `savedSpontaneousSlots` gives the casts left at each spell level, starting at level 0.
 Use it rather than `spellSlotsPerDay`, which does not reliably separate remaining casts from the daily maximum.
 Difficulty settings are the raw values saved by the game, some of them numeric codes.

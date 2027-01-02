@@ -24,7 +24,7 @@ public sealed class AiExport
         _partyRefs = new RefResolver(party);
     }
 
-    public static async Task<string> WriteAsync(string savePath, string outputDirectory)
+    public static async Task<string> WriteAsync(string savePath, string outputDirectory, string? language = null)
     {
         var modified = new DateTimeOffset(File.GetLastWriteTime(savePath));
         // Read from a copy, without locking the save, so the game can overwrite it at any time.
@@ -37,7 +37,7 @@ public sealed class AiExport
         using var archive = new ZipArchive(copy, ZipArchiveMode.Read);
         var export = new AiExport(Read(archive, "player.json"), Read(archive, "party.json"), new BlueprintLookupService());
         var header = archive.GetEntry("header.json") == null ? null : Read(archive, "header.json");
-        var report = export.Build(Path.GetFileName(savePath), modified, header, archive);
+        var report = export.Build(Path.GetFileName(savePath), modified, header, archive, new SpellNames(language));
         var json = JsonConvert.SerializeObject(report, Formatting.None, new JsonSerializerSettings
         {
             NullValueHandling = NullValueHandling.Ignore,
@@ -73,7 +73,7 @@ public sealed class AiExport
         return JObject.Load(json);
     }
 
-    private object Build(string file, DateTimeOffset modified, JObject? header, ZipArchive archive)
+    private object Build(string file, DateTimeOffset modified, JObject? header, ZipArchive archive, SpellNames spells)
     {
         var save = _player.ToObject<PlayerSaveFile>() ?? throw new InvalidDataException("Invalid player.json.");
         // Only skips the formatted spell text; the structured spellbooks are always parsed.
@@ -140,6 +140,7 @@ public sealed class AiExport
             activeParty = active,
             unresolvedPartyMembers = active.Concat(remote).Concat(detached).Distinct().Where(id => !units.Contains(id)),
             characters,
+            spellNames = new { language = spells.Language, names = LocalizedSpells(spells) },
             inventory = builder.BuildInventoryJson(save.SharedStash, _party),
             areaLoot = BuildAreaLoot(archive, Text(_player["CurrentArea"]) ?? Text(header?["Area"])),
             map = new
@@ -156,6 +157,18 @@ public sealed class AiExport
                 : new[] { "kingdom.unclaimedRegions", "kingdom.events", "areaLoot" },
             unknowns = (kingdom == null ? [] : KingdomUnknowns).Concat(CommonUnknowns)
         };
+    }
+
+    // Maps the names used in this export to the displayed ones. A JObject keeps its keys out of the camelCase conversion.
+    private JObject LocalizedSpells(SpellNames spells)
+    {
+        var names = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in _party.Descendants().OfType<JProperty>().Where(property => property.Name == "Blueprint"))
+        {
+            if (Text(property.Value) is { } id && spells.Find(id) is { } displayed)
+                names[Name(property.Value)!] = displayed;
+        }
+        return JObject.FromObject(names);
     }
 
     private object? BuildAreaLoot(ZipArchive archive, string? area)
@@ -525,7 +538,7 @@ public sealed class AiExport
     [
         "eventDeadlines", "taskCompletionDates", "effectiveBuildPointsPerTurn", "claimCosts", "claimRequirements"
     ];
-    private static readonly string[] CommonUnknowns = ["finalCombatStats", "localizedNames", "unrecordedAreaLoot"];
+    private static readonly string[] CommonUnknowns = ["finalCombatStats", "localizedNamesExceptSpells", "unrecordedAreaLoot"];
 
     private static readonly string[] CombatStatKeys =
     [

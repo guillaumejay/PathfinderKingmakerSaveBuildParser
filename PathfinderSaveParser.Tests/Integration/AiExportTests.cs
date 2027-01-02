@@ -305,6 +305,22 @@ public class AiExportTests
         Assert.Equal(["pelt0001"], source.SelectTokens("items[*].name").Values<string>());
     }
 
+    [Theory]
+    [InlineData("frFR", "frFR", "Rapidit\u00e9")]
+    [InlineData("xxXX", "enGB", "Haste")]
+    public async Task ListsDisplayedNamesOfTheSpellsInTheSave(string requested, string language, string displayed)
+    {
+        var report = await ExportAsync("{}", """
+            {"m_EntityData":[{"UniqueId":"hero","Descriptor":{"m_Spellbooks":[{"Value":{"Blueprint":"spellbook001",
+              "m_KnownSpells":[[{"Blueprint":"486eaff58293f6441a5c2759c4872f98"},{"Blueprint":"modded01"}]]}}]}}]}
+            """, requested);
+
+        Assert.Equal(language, report.SelectToken("spellNames.language")?.Value<string>());
+        var name = Assert.Single(((JObject)report.SelectToken("spellNames.names")!).Properties());
+        Assert.Equal("Haste", name.Name);
+        Assert.Equal(displayed, name.Value.Value<string>());
+    }
+
     [Fact]
     public async Task WatcherExportsOnlyNewSavesAndRetriesUnreadableOnes()
     {
@@ -349,7 +365,11 @@ public class AiExportTests
         }
     }
 
-    private static async Task<JObject> ExportAsync(string player, string party, params (string Name, string Json)[] entries)
+    private static Task<JObject> ExportAsync(string player, string party, params (string Name, string Json)[] entries) =>
+        ExportAsync(player, party, null, entries);
+
+    private static async Task<JObject> ExportAsync(string player, string party, string? language,
+        params (string Name, string Json)[] entries)
     {
         var directory = Directory.CreateTempSubdirectory("kingmaker-ai-test-");
         try
@@ -357,7 +377,7 @@ public class AiExportTests
             var save = Path.Combine(directory.FullName, "test.zks");
             CreateSave(save, player, party, entries);
             var output = Path.Combine(directory.FullName, "Output");
-            var path = await AiExport.WriteAsync(save, output);
+            var path = await AiExport.WriteAsync(save, output, language);
             var json = await File.ReadAllTextAsync(path);
 
             Assert.Single(Directory.GetFiles(output));
